@@ -15,3 +15,6 @@ services:
       #   sync: false
       # - key: OPENAI_API_KEY
       #   sync: false
+      # - key: FOUNDER_EMAILS
+      #   value: evan.lamoza@gmail.com
+      #   sync: false

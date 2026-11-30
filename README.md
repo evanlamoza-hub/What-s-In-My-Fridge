@@ -33,6 +33,27 @@ barcode lookup. No paid service anywhere, no API key required.
 - **Scan-only flow** — no typing to add items; the barcode pulls the
   product name automatically.
 
+## Premium — $4.99/month, 7-day free trial
+
+- **Price:** $4.99/month, monthly only (no yearly option). Every new
+  account starts with a **7-day free Premium trial** — no card.
+- **Premium features:** (1) **Family sharing** — one shared fridge for
+  the whole household (invite by email; the invitee accepts and then
+  reads/writes the owner's fridge + pantry, and shares the owner's
+  Premium); (2) **AI recipes** — the "Get AI recipe ideas" button
+  (requires `OPENAI_API_KEY` to be set, and Premium/trial/founder).
+  Built-in local recipes stay free for everyone.
+- **Free forever:** scan in/out (camera + Bluetooth listening mode),
+  fridge, pantry, Store Mode, tappable quantities, built-in recipes.
+- **Founder free forever:** the account whose email is in
+  `FOUNDER_EMAILS` (comma separated, defaults to
+  `evan.lamoza@gmail.com`) is Premium free forever, and family members
+  in their shared fridge get Premium free through the household.
+- **Checkout is NOT wired yet:** the "Go Premium" button calls
+  `POST /api/premium/subscribe`, which answers `{status: "coming_soon"}`
+  and never charges anything. Real Stripe checkout wiring is a separate
+  step — see `server/premium.js` and `stripe_customer_id` on users.
+
 ## Run it locally
 
 ```bash
@@ -60,6 +81,7 @@ server/
   auth.js     bcrypt passwords + session tokens
   lookup.js   Open Food Facts barcode lookup (free) + cache
   recipes.js  local ingredient→recipe matching + optional OpenAI
+  premium.js  Premium plans, 7-day trials, founder, family sharing
 public/
   index.html  single-page app (auth, fridge, pantry, scan, store, recipes)
   css/style.css  white mode, big type, icy-blue palette
