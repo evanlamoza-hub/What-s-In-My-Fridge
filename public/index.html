@@ -24,7 +24,7 @@
     <div class="auth-card">
       <div class="auth-logo">🧊</div>
       <h2 id="authTitle">Create your free account</h2>
-      <p class="muted">Your fridge and pantry follow your account — free, no card, no payment.</p>
+      <p class="muted">Your fridge and pantry follow your account — free, no card, no payment. Every new account starts with a 7-day Premium trial.</p>
       <form id="authForm">
         <label>Email
           <input type="email" id="authEmail" autocomplete="email" required placeholder="you@example.com">
@@ -88,6 +88,23 @@
       <p class="listen-state" id="listenState">Not listening</p>
       <p class="last-scan" id="lastScan" hidden></p>
     </div>
+
+    <div class="ways-card">
+      <h3>Ways to scan</h3>
+      <div class="way">
+        <strong>1. Phone camera — free, built in.</strong>
+        <p class="muted">Tap "Start camera" above and point at any barcode. No extra hardware, no typing — the name is pulled automatically.</p>
+      </div>
+      <div class="way">
+        <strong>2. Bluetooth scanner by the fridge.</strong>
+        <p class="muted">Pair a scanner to this phone, set the phone by the fridge, tap "Start listening" — every swipe goes straight in, hands-free.</p>
+      </div>
+      <p class="muted">Scanners that work well with listening mode (prices change — check before you buy):</p>
+      <ul class="scanner-list">
+        <li><strong>ScanAvenger 1D with stand</strong> — about $54.65 at Newegg. Our pick: it sits in its stand by the fridge and auto-scans hands-free.</li>
+        <li><strong>Alacrity MJ-6709</strong> — around $23. Cheapest option; wireless, reads 1D &amp; 2D barcodes.</li>
+      </ul>
+    </div>
   </section>
 
   <!-- Store Mode -->
@@ -114,6 +131,36 @@
       <button class="btn-primary" data-goto="scan">Scan something in</button>
     </div>
   </section>
+
+  <!-- Premium -->
+  <section id="premiumScreen" class="screen" hidden>
+    <h2 class="screen-title">Premium</h2>
+    <div class="premium-card">
+      <div class="premium-price"><span class="price-big">$4.99</span><span class="muted"> /month</span></div>
+      <p class="muted">Monthly only — no yearly plan. 7-day free trial, then $4.99/month. Cancel anytime.</p>
+      <ul class="premium-perks">
+        <li>👨‍👩‍👧‍👦 <strong>Family sharing</strong> — one shared fridge for the whole household</li>
+        <li>🤖 <strong>AI recipes</strong> — recipe ideas invented from exactly what you have</li>
+      </ul>
+      <p class="muted">Free forever includes: scan in/out, fridge &amp; pantry, Store Mode, tap-to-change quantities, and built-in recipes.</p>
+      <div id="planStatus" class="plan-status"></div>
+      <button class="btn-primary big" id="goPremiumBtn">Go Premium — start 7-day free trial</button>
+      <p class="muted center" id="premiumMsg" hidden></p>
+    </div>
+
+    <div class="share-card">
+      <h3>Family sharing</h3>
+      <p class="muted">Invite family to share your fridge — they see and scan the same items, and they share your Premium while they're in your household.</p>
+      <form id="shareForm">
+        <label>Family member's email
+          <input type="email" id="shareEmail" required placeholder="family@example.com" autocomplete="email">
+        </label>
+        <button type="submit" class="btn-secondary">Send invite</button>
+      </form>
+      <p class="form-error" id="shareError" hidden></p>
+      <div id="shareLists"></div>
+    </div>
+  </section>
 </main>
 
 <nav class="bottom-nav" id="bottomNav" hidden>
@@ -122,6 +169,7 @@
   <button data-tab="scan"><span class="nav-ico">📷</span>Scan</button>
   <button data-tab="store"><span class="nav-ico">🛒</span>Store Mode</button>
   <button data-tab="recipes"><span class="nav-ico">🍳</span>Recipes</button>
+  <button data-tab="premium"><span class="nav-ico">⭐</span>Premium</button>
 </nav>
 
 <div id="toast" class="toast" hidden></div>
