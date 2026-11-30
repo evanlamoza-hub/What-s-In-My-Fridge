@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#ffffff">
+<title>What's in My Fridge</title>
+<link rel="stylesheet" href="/css/style.css">
+<script type="importmap">
+{ "imports": { "@zxing/browser": "https://cdn.jsdelivr.net/npm/@zxing/browser@0.2.1/+esm" } }
+</script>
+</head>
+<body>
+<header class="app-header">
+  <button class="icon-btn" id="backBtn" hidden aria-label="Back">‹</button>
+  <h1>What's in My Fridge</h1>
+  <button class="icon-btn" id="menuBtn" aria-label="Account">•••</button>
+</header>
+
+<main id="app">
+  <!-- Auth screen -->
+  <section id="authScreen" class="screen" hidden>
+    <div class="auth-card">
+      <div class="auth-logo">🧊</div>
+      <h2 id="authTitle">Create your free account</h2>
+      <p class="muted">Your fridge and pantry follow your account — free, no card, no payment.</p>
+      <form id="authForm">
+        <label>Email
+          <input type="email" id="authEmail" autocomplete="email" required placeholder="you@example.com">
+        </label>
+        <label>Password
+          <input type="password" id="authPassword" autocomplete="current-password" required minlength="6" placeholder="At least 6 characters">
+        </label>
+        <p class="form-error" id="authError" hidden></p>
+        <button type="submit" class="btn-primary big" id="authSubmit">Create account</button>
+      </form>
+      <button class="link-btn" id="authToggle">Already have an account? Sign in</button>
+    </div>
+  </section>
+
+  <!-- My Fridge -->
+  <section id="fridgeScreen" class="screen" hidden>
+    <h2 class="screen-title"><span id="fridgeCount">0 items</span> in your fridge</h2>
+    <p class="hint">Tap an item's count to change it</p>
+    <div id="fridgeList" class="item-list"></div>
+    <div id="fridgeEmpty" class="empty-state" hidden>
+      <p>Your fridge is empty.</p>
+      <p class="muted">Scan something in — or try the example items.</p>
+      <button class="btn-secondary" id="seedBtn">Load example items</button>
+    </div>
+  </section>
+
+  <!-- Pantry -->
+  <section id="pantryScreen" class="screen" hidden>
+    <h2 class="screen-title"><span id="pantryCount">0 items</span> in your pantry</h2>
+    <p class="hint">Tap an item's count to change it</p>
+    <div id="pantryList" class="item-list"></div>
+    <div id="pantryEmpty" class="empty-state" hidden>
+      <p>Your pantry is empty.</p>
+      <p class="muted">Scan dry goods in here — pasta, rice, cans, snacks.</p>
+      <button class="btn-primary" data-goto="scan">Scan something in</button>
+    </div>
+  </section>
+
+  <!-- Scan -->
+  <section id="scanScreen" class="screen" hidden>
+    <div class="segmented" id="listSeg">
+      <button data-list="fridge" class="active">Fridge</button>
+      <button data-list="pantry">Pantry</button>
+    </div>
+    <div class="segmented" id="modeSeg">
+      <button data-mode="in" class="active in">IN — putting in</button>
+      <button data-mode="out" class="out">OUT — taking out</button>
+    </div>
+
+    <div class="camera-card">
+      <video id="cameraVideo" playsinline muted></video>
+      <div id="cameraPlaceholder" class="camera-placeholder">📷<br>Camera off</div>
+      <button class="btn-primary big" id="cameraBtn">Start camera</button>
+      <p class="muted center" id="cameraStatus">Point the camera at a barcode — the name is pulled automatically. No typing.</p>
+    </div>
+
+    <div class="listen-card">
+      <h3>Bluetooth scanner</h3>
+      <p class="muted">Pair your scanner to this phone, set the phone by the fridge, and tap Start listening. Every swipe goes straight in — no touching the phone.</p>
+      <button class="btn-secondary big" id="listenBtn">▶ Start listening</button>
+      <p class="listen-state" id="listenState">Not listening</p>
+      <p class="last-scan" id="lastScan" hidden></p>
+    </div>
+  </section>
+
+  <!-- Store Mode -->
+  <section id="storeScreen" class="screen" hidden>
+    <h2 class="screen-title">Do I have this?</h2>
+    <p class="muted">Scan a barcode in the store to check your fridge and pantry before you buy it.</p>
+    <div class="camera-card">
+      <video id="storeVideo" playsinline muted></video>
+      <div id="storePlaceholder" class="camera-placeholder">📷<br>Camera off</div>
+      <button class="btn-primary big" id="storeCameraBtn">Start camera</button>
+    </div>
+    <div id="storeResult" class="store-result" hidden></div>
+  </section>
+
+  <!-- Recipes -->
+  <section id="recipesScreen" class="screen" hidden>
+    <h2 class="screen-title">Cook with what you have</h2>
+    <p class="muted" id="recipesSub">Recipes made only from what's scanned in your fridge and pantry.</p>
+    <button class="btn-secondary" id="aiRecipesBtn" hidden>Get AI recipe ideas</button>
+    <div id="recipesList" class="recipes-list"></div>
+    <div id="recipesEmpty" class="empty-state" hidden>
+      <p>No recipes match yet.</p>
+      <p class="muted">Scan a few more things in and check back — recipes appear once at least 60% of their ingredients are in your fridge or pantry.</p>
+      <button class="btn-primary" data-goto="scan">Scan something in</button>
+    </div>
+  </section>
+</main>
+
+<nav class="bottom-nav" id="bottomNav" hidden>
+  <button data-tab="fridge" class="active"><span class="nav-ico">🧊</span>My Fridge</button>
+  <button data-tab="pantry"><span class="nav-ico">🥫</span>Pantry</button>
+  <button data-tab="scan"><span class="nav-ico">📷</span>Scan</button>
+  <button data-tab="store"><span class="nav-ico">🛒</span>Store Mode</button>
+  <button data-tab="recipes"><span class="nav-ico">🍳</span>Recipes</button>
+</nav>
+
+<div id="toast" class="toast" hidden></div>
+
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>
