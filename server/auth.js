@@ -38,7 +38,9 @@ async function destroySession(token) {
 async function userFromToken(token) {
   if (!token) return null;
   const r = await db.execute({
-    sql: `SELECT u.id, u.email, u.created_at FROM sessions s
+    sql: `SELECT u.id, u.email, u.created_at, u.plan, u.trial_ends_at,
+                 u.premium_until, u.stripe_customer_id
+          FROM sessions s
           JOIN users u ON u.id = s.user_id
           WHERE s.token = ? AND s.expires_at > datetime('now')`,
     args: [token],

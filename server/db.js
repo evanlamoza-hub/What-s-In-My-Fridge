@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   email TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
+  plan TEXT NOT NULL DEFAULT 'free',
+  trial_ends_at TEXT,
+  premium_until TEXT,
+  stripe_customer_id TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -54,13 +58,40 @@ CREATE TABLE IF NOT EXISTS lookups (
   category TEXT NOT NULL DEFAULT 'Other',
   fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS fridge_shares (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id INTEGER NOT NULL REFERENCES users(id),
+  member_email TEXT NOT NULL,
+  member_id INTEGER REFERENCES users(id),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(owner_id, member_email)
+);
 CREATE INDEX IF NOT EXISTS idx_items_user_list ON items(user_id, list);
 CREATE INDEX IF NOT EXISTS idx_items_user_barcode ON items(user_id, barcode);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_shares_member_email ON fridge_shares(member_email);
+CREATE INDEX IF NOT EXISTS idx_shares_member_id ON fridge_shares(member_id);
 `;
+
+// libsql/SQLite has no ALTER TABLE ... IF NOT EXISTS, so check the columns
+// first. This is what makes the premium migration safe to run against the
+// live Turso database, which was created before these columns existed.
+async function ensureColumn(table, column, ddl) {
+  const r = await db.execute({ sql: `PRAGMA table_info(${table})` });
+  const names = new Set(r.rows.map((row) => row.name));
+  if (!names.has(column)) {
+    await db.execute({ sql: `ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}` });
+  }
+}
 
 async function init() {
   await db.executeMultiple(SCHEMA);
+  // Migrations for databases created before the premium columns existed.
+  await ensureColumn('users', 'plan', `TEXT NOT NULL DEFAULT 'free'`);
+  await ensureColumn('users', 'trial_ends_at', 'TEXT');
+  await ensureColumn('users', 'premium_until', 'TEXT');
+  await ensureColumn('users', 'stripe_customer_id', 'TEXT');
 }
 
 module.exports = { db, init };

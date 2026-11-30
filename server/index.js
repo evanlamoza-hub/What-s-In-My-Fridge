@@ -4,6 +4,9 @@
 // barcode scanning (product lookup via free Open Food Facts), Bluetooth
 // scanner listening mode (keyboard-wedge), store mode, tappable quantities,
 // and recipes matched locally from what you actually have — all $0.
+// Premium ($4.99/month, 7-day free trial): family sharing (one shared
+// fridge per household) + AI recipes. The founder is Premium free forever.
+// See server/premium.js. Stripe checkout is not wired yet.
 const express = require('express');
 const path = require('path');
 const cookieParser = require('cookie-parser');
@@ -21,6 +24,13 @@ const {
 } = require('./auth');
 const { lookupBarcode } = require('./lookup');
 const { matchRecipes, aiRecipes } = require('./recipes');
+const {
+  isFounderEmail,
+  trialEndsAt,
+  householdOwnerId,
+  isPremium,
+  planInfo,
+} = require('./premium');
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
@@ -41,14 +51,21 @@ app.post('/api/auth/signup', async (req, res) => {
   });
   if (existing.rows.length) return res.status(409).json({ error: 'An account with that email already exists — sign in instead' });
   const hash = await hashPassword(String(password));
+  // New accounts start a 7-day free Premium trial. The founder is Premium
+  // free forever and skips the trial.
+  const emailNorm = String(email).toLowerCase().trim();
+  const founder = isFounderEmail(emailNorm);
+  const plan = founder ? 'founder' : 'free';
+  const trialEnds = founder ? null : trialEndsAt();
   const r = await db.execute({
-    sql: 'INSERT INTO users (email, password_hash) VALUES (?, ?)',
-    args: [String(email).toLowerCase().trim(), hash],
+    sql: 'INSERT INTO users (email, password_hash, plan, trial_ends_at) VALUES (?, ?, ?, ?)',
+    args: [emailNorm, hash, plan, trialEnds],
   });
   const userId = Number(r.lastInsertRowid);
   const token = await createSession(userId);
   res.cookie(COOKIE_NAME, token, sessionCookieOptions());
-  res.status(201).json({ user: { id: userId, email: String(email).toLowerCase().trim() } });
+  const user = { id: userId, email: emailNorm, plan, trial_ends_at: trialEnds, premium_until: null };
+  res.status(201).json({ user: { id: userId, email: emailNorm, ...(await planInfo(db, user)) } });
 });
 
 app.post('/api/auth/signin', async (req, res) => {
@@ -64,7 +81,7 @@ app.post('/api/auth/signin', async (req, res) => {
   }
   const token = await createSession(user.id);
   res.cookie(COOKIE_NAME, token, sessionCookieOptions());
-  res.json({ user: { id: user.id, email: user.email } });
+  res.json({ user: { id: user.id, email: user.email, ...(await planInfo(db, user)) } });
 });
 
 app.post('/api/auth/signout', async (req, res) => {
@@ -73,9 +90,119 @@ app.post('/api/auth/signout', async (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/me', (req, res) => {
+app.get('/api/me', async (req, res) => {
   if (!req.user) return res.json({ user: null });
-  res.json({ user: { id: req.user.id, email: req.user.email } });
+  res.json({ user: { id: req.user.id, email: req.user.email, ...(await planInfo(db, req.user)) } });
+});
+
+// ---------- premium ----------
+async function requirePremium(req, res, next) {
+  if (await isPremium(db, req.user)) return next();
+  return res.status(402).json({
+    error: 'That is a Premium feature — your 7-day free trial includes it. Go Premium for $4.99/month.',
+    upgrade: true,
+  });
+}
+
+// Checkout is not wired yet: never charge, just say so honestly.
+app.post('/api/premium/subscribe', requireAuth, async (req, res) => {
+  res.json({
+    status: 'coming_soon',
+    message: 'Secure checkout is being set up — your trial keeps you on Premium meanwhile.',
+  });
+});
+
+// Resolve whose fridge/pantry this request reads and writes: an accepted
+// family member acts on the household owner's lists.
+async function attachHousehold(req, res, next) {
+  try {
+    req.ownerId = await householdOwnerId(db, req.user.id);
+  } catch (err) {
+    req.ownerId = req.user.id;
+  }
+  next();
+}
+
+// ---------- family sharing ----------
+// Invite a family member to share your fridge. Premium (or an active
+// trial, or the founder) only — free users get a 402 upgrade message.
+// The invitee signs up / signs in with the invited email, then accepts.
+app.post('/api/share/invite', requireAuth, async (req, res) => {
+  const email = String(req.body?.email || '').toLowerCase().trim();
+  if (!isValidEmail(email)) return res.status(400).json({ error: 'Enter a valid email address' });
+  if (email === String(req.user.email).toLowerCase()) {
+    return res.status(400).json({ error: 'That is your own email — invite a family member instead' });
+  }
+  if (!(await isPremium(db, req.user))) {
+    return res.status(402).json({
+      error: 'Family sharing is a Premium feature — start your 7-day free trial to invite family.',
+      upgrade: true,
+    });
+  }
+  // Only the owner of a household can invite — a member invites into their
+  // own (empty) lists otherwise, which would strand the new member.
+  if ((await householdOwnerId(db, req.user.id)) !== req.user.id) {
+    return res.status(400).json({ error: 'Only the owner of a shared fridge can invite family' });
+  }
+  const existing = await db.execute({
+    sql: 'SELECT id, status FROM fridge_shares WHERE owner_id = ? AND member_email = ?',
+    args: [req.user.id, email],
+  });
+  if (existing.rows.length) {
+    return res.status(409).json({
+      error: existing.rows[0].status === 'accepted'
+        ? 'That person is already sharing your fridge'
+        : 'Invite already sent — waiting for them to accept',
+    });
+  }
+  const r = await db.execute({
+    sql: `INSERT INTO fridge_shares (owner_id, member_email, status)
+          VALUES (?, ?, 'pending')`,
+    args: [req.user.id, email],
+  });
+  res.status(201).json({
+    share: { id: Number(r.lastInsertRowid), memberEmail: email, status: 'pending' },
+  });
+});
+
+// Accept an invite sent to the signed-in user's email.
+app.post('/api/share/accept', requireAuth, async (req, res) => {
+  const shareId = Number(req.body?.shareId);
+  if (!Number.isFinite(shareId)) return res.status(400).json({ error: 'shareId is required' });
+  const r = await db.execute({
+    sql: `SELECT s.*, u.email AS owner_email FROM fridge_shares s
+          JOIN users u ON u.id = s.owner_id WHERE s.id = ?`,
+    args: [shareId],
+  });
+  const share = r.rows[0];
+  if (!share) return res.status(404).json({ error: 'Invite not found' });
+  if (String(share.member_email).toLowerCase() !== String(req.user.email).toLowerCase()) {
+    return res.status(403).json({ error: 'This invite was sent to a different email address' });
+  }
+  if (share.status === 'accepted') return res.json({ ok: true, already: true, ownerEmail: share.owner_email });
+  await db.execute({
+    sql: `UPDATE fridge_shares SET status = 'accepted', member_id = ? WHERE id = ?`,
+    args: [req.user.id, shareId],
+  });
+  res.json({ ok: true, ownerEmail: share.owner_email });
+});
+
+app.get('/api/share/list', requireAuth, async (req, res) => {
+  const sent = await db.execute({
+    sql: `SELECT id, member_email, status, created_at FROM fridge_shares
+          WHERE owner_id = ? ORDER BY created_at DESC`,
+    args: [req.user.id],
+  });
+  const received = await db.execute({
+    sql: `SELECT s.id, s.status, s.created_at, u.email AS owner_email
+          FROM fridge_shares s JOIN users u ON u.id = s.owner_id
+          WHERE s.member_email = ? ORDER BY s.created_at DESC`,
+    args: [String(req.user.email).toLowerCase()],
+  });
+  res.json({
+    sent: sent.rows.map((s) => ({ id: s.id, memberEmail: s.member_email, status: s.status, createdAt: s.created_at })),
+    received: received.rows.map((s) => ({ id: s.id, ownerEmail: s.owner_email, status: s.status, createdAt: s.created_at })),
+  });
 });
 
 // ---------- items ----------
@@ -93,26 +220,26 @@ function rowToItem(r) {
   };
 }
 
-app.get('/api/items', requireAuth, async (req, res) => {
+app.get('/api/items', requireAuth, attachHousehold, async (req, res) => {
   const list = req.query.list === 'pantry' ? 'pantry' : 'fridge';
   const r = await db.execute({
     sql: 'SELECT * FROM items WHERE user_id = ? AND list = ? ORDER BY category, name',
-    args: [req.user.id, list],
+    args: [req.ownerId, list],
   });
   res.json({ items: r.rows.map(rowToItem) });
 });
 
-app.get('/api/items/all', requireAuth, async (req, res) => {
+app.get('/api/items/all', requireAuth, attachHousehold, async (req, res) => {
   const r = await db.execute({
     sql: 'SELECT * FROM items WHERE user_id = ? ORDER BY list, category, name',
-    args: [req.user.id],
+    args: [req.ownerId],
   });
   res.json({ items: r.rows.map(rowToItem) });
 });
 
 // Scan a barcode into a list. mode: 'in' (add), 'out' (remove one),
 // 'toggle' (listening mode: add if absent, remove if present).
-app.post('/api/scan', requireAuth, async (req, res) => {
+app.post('/api/scan', requireAuth, attachHousehold, async (req, res) => {
   const { barcode, list, mode } = req.body || {};
   const targetList = list === 'pantry' ? 'pantry' : 'fridge';
   const scanMode = ['in', 'out', 'toggle'].includes(mode) ? mode : 'in';
@@ -122,7 +249,7 @@ app.post('/api/scan', requireAuth, async (req, res) => {
   const product = await lookupBarcode(code);
   const existing = await db.execute({
     sql: 'SELECT * FROM items WHERE user_id = ? AND list = ? AND barcode = ?',
-    args: [req.user.id, targetList, code],
+    args: [req.ownerId, targetList, code],
   });
   const row = existing.rows[0];
   const now = new Date().toISOString();
@@ -144,7 +271,7 @@ app.post('/api/scan', requireAuth, async (req, res) => {
       await db.execute({
         sql: `INSERT INTO items (user_id, list, barcode, name, brand, image_url, category, quantity, added_at, updated_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-        args: [req.user.id, targetList, code, product.name, product.brand, product.image_url, product.category, now, now],
+        args: [req.ownerId, targetList, code, product.name, product.brand, product.image_url, product.category, now, now],
       });
     }
   } else {
@@ -162,7 +289,7 @@ app.post('/api/scan', requireAuth, async (req, res) => {
 
   const after = await db.execute({
     sql: 'SELECT * FROM items WHERE user_id = ? AND list = ? AND barcode = ?',
-    args: [req.user.id, targetList, code],
+    args: [req.ownerId, targetList, code],
   });
   res.json({
     action: action === 'in' ? (row ? 'increased' : 'added') : (row && row.quantity > 1 ? 'decreased' : 'removed'),
@@ -172,14 +299,14 @@ app.post('/api/scan', requireAuth, async (req, res) => {
   });
 });
 
-app.post('/api/items/:id/quantity', requireAuth, async (req, res) => {
+app.post('/api/items/:id/quantity', requireAuth, attachHousehold, async (req, res) => {
   const quantity = Math.floor(Number(req.body && req.body.quantity));
   if (!Number.isFinite(quantity) || quantity < 0 || quantity > 999) {
     return res.status(400).json({ error: 'quantity must be 0–999' });
   }
   const cur = await db.execute({
     sql: 'SELECT * FROM items WHERE id = ? AND user_id = ?',
-    args: [req.params.id, req.user.id],
+    args: [req.params.id, req.ownerId],
   });
   if (!cur.rows.length) return res.status(404).json({ error: 'Item not found' });
   if (quantity === 0) {
@@ -194,10 +321,10 @@ app.post('/api/items/:id/quantity', requireAuth, async (req, res) => {
   res.json({ removed: false, item: rowToItem(after.rows[0]) });
 });
 
-app.delete('/api/items/:id', requireAuth, async (req, res) => {
+app.delete('/api/items/:id', requireAuth, attachHousehold, async (req, res) => {
   await db.execute({
     sql: 'DELETE FROM items WHERE id = ? AND user_id = ?',
-    args: [req.params.id, req.user.id],
+    args: [req.params.id, req.ownerId],
   });
   res.json({ ok: true });
 });
@@ -209,11 +336,11 @@ app.get('/api/lookup/:barcode', requireAuth, async (req, res) => {
   res.json({ product });
 });
 
-app.get('/api/store-check/:barcode', requireAuth, async (req, res) => {
+app.get('/api/store-check/:barcode', requireAuth, attachHousehold, async (req, res) => {
   const code = String(req.params.barcode).trim();
   const r = await db.execute({
     sql: 'SELECT * FROM items WHERE user_id = ? AND barcode = ?',
-    args: [req.user.id, code],
+    args: [req.ownerId, code],
   });
   const product = await lookupBarcode(code);
   res.json({
@@ -223,7 +350,7 @@ app.get('/api/store-check/:barcode', requireAuth, async (req, res) => {
 });
 
 // ---------- demo seed (example items only — clearly labelled) ----------
-app.post('/api/demo-seed', requireAuth, async (req, res) => {
+app.post('/api/demo-seed', requireAuth, attachHousehold, async (req, res) => {
   const now = new Date().toISOString();
   const examples = [
     { barcode: '049000050103', name: 'Coke Zero', brand: 'Coca-Cola', category: 'Drinks' },
@@ -233,21 +360,21 @@ app.post('/api/demo-seed', requireAuth, async (req, res) => {
     await db.execute({
       sql: `INSERT OR IGNORE INTO items (user_id, list, barcode, name, brand, image_url, category, quantity, added_at, updated_at)
             VALUES (?, 'fridge', ?, ?, ?, '', ?, 1, ?, ?)`,
-      args: [req.user.id, ex.barcode, ex.name, ex.brand, ex.category, now, now],
+      args: [req.ownerId, ex.barcode, ex.name, ex.brand, ex.category, now, now],
     });
   }
   const r = await db.execute({
     sql: 'SELECT * FROM items WHERE user_id = ? AND list = ? ORDER BY category, name',
-    args: [req.user.id, 'fridge'],
+    args: [req.ownerId, 'fridge'],
   });
   res.json({ items: r.rows.map(rowToItem) });
 });
 
 // ---------- recipes ----------
-app.get('/api/recipes', requireAuth, async (req, res) => {
+app.get('/api/recipes', requireAuth, attachHousehold, async (req, res) => {
   const r = await db.execute({
     sql: 'SELECT * FROM items WHERE user_id = ?',
-    args: [req.user.id],
+    args: [req.ownerId],
   });
   const items = r.rows.map(rowToItem);
   res.json({
@@ -257,13 +384,13 @@ app.get('/api/recipes', requireAuth, async (req, res) => {
   });
 });
 
-app.post('/api/recipes/ai', requireAuth, async (req, res) => {
+app.post('/api/recipes/ai', requireAuth, requirePremium, attachHousehold, async (req, res) => {
   if (!process.env.OPENAI_API_KEY) {
     return res.status(501).json({ error: 'AI recipes need an OPENAI_API_KEY — the built-in recipes work without one' });
   }
   const r = await db.execute({
     sql: 'SELECT * FROM items WHERE user_id = ?',
-    args: [req.user.id],
+    args: [req.ownerId],
   });
   const recipes = await aiRecipes(r.rows.map(rowToItem));
   if (!recipes) return res.status(502).json({ error: 'AI recipes are unavailable right now — try the built-in recipes' });
