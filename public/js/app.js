@@ -13,7 +13,12 @@ const api = {
       ...opts,
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+    if (!res.ok) {
+      const err = new Error(data.error || `Request failed (${res.status})`);
+      err.status = res.status;
+      err.upgrade = Boolean(data.upgrade);
+      throw err;
+    }
     return data;
   },
   me: () => api.call('/api/me'),
@@ -28,6 +33,10 @@ const api = {
   recipes: () => api.call('/api/recipes'),
   aiRecipes: () => api.call('/api/recipes/ai', { method: 'POST' }),
   seed: () => api.call('/api/demo-seed', { method: 'POST' }),
+  subscribe: () => api.call('/api/premium/subscribe', { method: 'POST' }),
+  shareInvite: (email) => api.call('/api/share/invite', { method: 'POST', body: JSON.stringify({ email }) }),
+  shareAccept: (shareId) => api.call('/api/share/accept', { method: 'POST', body: JSON.stringify({ shareId }) }),
+  shareList: () => api.call('/api/share/list'),
 };
 
 // ---------- beeps (WebAudio, unlocked on first tap) ----------
@@ -96,7 +105,7 @@ function addedLabel(iso) {
 // ---------- screens / tabs ----------
 function showScreen(name) {
   $$('.screen').forEach((s) => { s.hidden = true; });
-  const map = { fridge: 'fridgeScreen', pantry: 'pantryScreen', scan: 'scanScreen', store: 'storeScreen', recipes: 'recipesScreen' };
+  const map = { fridge: 'fridgeScreen', pantry: 'pantryScreen', scan: 'scanScreen', store: 'storeScreen', recipes: 'recipesScreen', premium: 'premiumScreen' };
   const el = document.getElementById(map[name] || 'fridgeScreen');
   if (el) el.hidden = false;
   $$('#bottomNav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
@@ -106,6 +115,7 @@ function showScreen(name) {
   if (name === 'fridge') loadList('fridge');
   if (name === 'pantry') loadList('pantry');
   if (name === 'recipes') loadRecipes();
+  if (name === 'premium') loadPremium();
 }
 
 $$('#bottomNav button').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.tab)));
@@ -554,10 +564,144 @@ $('#aiRecipesBtn').addEventListener('click', async () => {
     });
     toast('AI recipes added');
   } catch (err) {
-    toast(err.message);
+    if (err.status === 402) {
+      toast('AI recipes are Premium — start your free trial');
+      showScreen('premium');
+    } else {
+      toast(err.message);
+    }
   } finally {
     btn.textContent = 'Get AI recipe ideas';
     btn.disabled = false;
+  }
+});
+
+// ---------- premium ----------
+function planStatusText() {
+  const u = state.user || {};
+  if (u.plan === 'founder') return '⭐ Founder — Premium free forever. Thank you for building this.';
+  if (u.plan === 'premium' && u.premiumUntil) {
+    return `Premium active until ${new Date(u.premiumUntil).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}.`;
+  }
+  if (u.trialActive && u.trialDaysLeft > 0) {
+    const dayWord = u.trialDaysLeft === 1 ? 'day' : 'days';
+    return `You're on a Premium free trial — ${u.trialDaysLeft} ${dayWord} left. After that it's $4.99/month.`;
+  }
+  return "You're on the free plan. Start a 7-day free trial to try Premium — family sharing and AI recipes included.";
+}
+
+function shareRow(label, statusText, acceptId) {
+  const row = document.createElement('div');
+  row.className = 'share-row';
+  const span = document.createElement('span');
+  span.textContent = label;
+  row.appendChild(span);
+  if (acceptId) {
+    const b = document.createElement('button');
+    b.className = 'mini-btn';
+    b.textContent = 'Accept';
+    b.addEventListener('click', async () => {
+      try {
+        await api.shareAccept(acceptId);
+        toast('Sharing their fridge now');
+        loadPremium();
+        loadList('fridge');
+      } catch (err) { toast(err.message); }
+    });
+    row.appendChild(b);
+  } else {
+    const st = document.createElement('span');
+    st.className = 'status';
+    st.textContent = statusText;
+    row.appendChild(st);
+  }
+  return row;
+}
+
+async function loadPremium() {
+  const u = state.user || {};
+  $('#planStatus').textContent = planStatusText();
+  const btn = $('#goPremiumBtn');
+  const alreadyPaid = u.isPremium && (u.plan === 'founder' || u.plan === 'premium');
+  btn.disabled = alreadyPaid;
+  btn.textContent = u.plan === 'founder'
+    ? "Premium free forever — you're the founder"
+    : u.plan === 'premium'
+      ? "You're Premium"
+      : u.trialActive
+        ? 'Go Premium — $4.99/month after trial'
+        : 'Go Premium — start 7-day free trial';
+  $('#premiumMsg').hidden = true;
+  // Family sharing is a Premium feature: the invite form is only for
+  // Premium / trialing / founder users.
+  $('#shareForm').style.display = u.isPremium ? '' : 'none';
+  $('#shareError').hidden = true;
+  const listsEl = $('#shareLists');
+  listsEl.innerHTML = '';
+  try {
+    const { sent, received } = await api.shareList();
+    if (received.length) {
+      const div = document.createElement('div');
+      div.className = 'share-list';
+      const h = document.createElement('h4');
+      h.textContent = 'Invites for you';
+      div.appendChild(h);
+      received.forEach((s) => div.appendChild(shareRow(
+        s.ownerEmail,
+        s.status === 'accepted' ? 'Sharing ✓' : 'Pending',
+        s.status === 'pending' ? s.id : null,
+      )));
+      listsEl.appendChild(div);
+    }
+    if (sent.length) {
+      const div = document.createElement('div');
+      div.className = 'share-list';
+      const h = document.createElement('h4');
+      h.textContent = 'Invites you sent';
+      div.appendChild(h);
+      sent.forEach((s) => div.appendChild(shareRow(
+        s.memberEmail,
+        s.status === 'accepted' ? 'Sharing ✓' : 'Pending',
+        null,
+      )));
+      listsEl.appendChild(div);
+    }
+    if (!sent.length && !received.length) {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = 'No invites yet.';
+      listsEl.appendChild(p);
+    }
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+$('#goPremiumBtn').addEventListener('click', async () => {
+  const msgEl = $('#premiumMsg');
+  try {
+    const res = await api.subscribe();
+    msgEl.textContent = res.message || 'Secure checkout is being set up.';
+    msgEl.hidden = false;
+  } catch (err) {
+    msgEl.textContent = err.message;
+    msgEl.hidden = false;
+  }
+});
+
+$('#shareForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = $('#shareEmail').value.trim();
+  const errEl = $('#shareError');
+  errEl.hidden = true;
+  try {
+    await api.shareInvite(email);
+    $('#shareEmail').value = '';
+    toast(`Invite sent to ${email}`);
+    loadPremium();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.hidden = false;
   }
 });
 
