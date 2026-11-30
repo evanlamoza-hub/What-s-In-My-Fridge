@@ -179,6 +179,42 @@ button { font-family: inherit; }
 .recipe-steps li { margin-bottom: 0.35rem; }
 details summary { cursor: pointer; font-weight: 700; color: var(--accent); font-size: 1.05rem; padding: 0.4rem 0; }
 
+/* Premium */
+.premium-card, .share-card, .ways-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 1.2rem; margin-bottom: 1rem;
+}
+.premium-price { font-size: 1.1rem; }
+.price-big { font-size: 2.4rem; font-weight: 800; letter-spacing: -0.02em; }
+.premium-perks { list-style: none; padding: 0; margin: 0.8rem 0; font-size: 1.1rem; line-height: 1.7; }
+.plan-status {
+  background: var(--accent-soft); border-radius: 12px;
+  padding: 0.9rem 1rem; font-weight: 700; margin: 0.9rem 0; line-height: 1.45;
+}
+.share-card form label { display: block; font-weight: 700; margin: 0.6rem 0 0.2rem; font-size: 1.05rem; }
+.share-card input {
+  width: 100%; min-height: 56px; border: 2px solid var(--border); border-radius: 12px;
+  padding: 0.7rem 1rem; font-size: 1.15rem; margin: 0.3rem 0 0.8rem; background: #fff; color: var(--text);
+}
+.share-card input:focus { outline: none; border-color: var(--accent-bright); }
+.share-list { margin-top: 1rem; }
+.share-list h4 { margin: 0.8rem 0 0.4rem; font-size: 1.05rem; }
+.share-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.6rem;
+  background: var(--surface-muted); border-radius: 12px; padding: 0.7rem 0.9rem; margin-bottom: 0.5rem;
+  font-size: 1.05rem; overflow-wrap: anywhere;
+}
+.share-row .status { color: var(--muted); font-size: 0.95rem; font-weight: 700; white-space: nowrap; }
+.mini-btn {
+  min-height: 44px; padding: 0.4rem 1.1rem; border-radius: 10px; border: none;
+  background: var(--accent); color: #fff; font-weight: 700; cursor: pointer; font-size: 1rem; flex: none;
+}
+
+/* Ways to scan */
+.way { margin: 0.7rem 0; }
+.scanner-list { margin: 0.5rem 0; padding-left: 1.2rem; font-size: 1.05rem; line-height: 1.55; }
+.scanner-list li { margin-bottom: 0.4rem; }
+
 /* Bottom nav */
 .bottom-nav {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
