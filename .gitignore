@@ -3,3 +3,17 @@ node_modules/
 data/*.db
 data/*.db-*
 .DS_Store
+# Android release signing — NEVER commit. Losing the keystore means the
+# app can never be updated on Google Play. Back it up somewhere safe.
+android/*.keystore
+android/*.jks
+android/*.properties
+android/keystore-passwords.txt
+# Build outputs (binaries are handed to Evan directly, not via git).
+*.aab
+*.apk
+android/app/
+android/gradle/
+# Local Maven repo pre-seeded with curl (sandbox Java TLS can't reach
+# Maven Central); rebuilt by script, never committed.
+android/local-maven-repo/
