@@ -558,22 +558,20 @@ async function loadZxing() {
 }
 
 function makeReader() {
-  const { BrowserMultiFormatReader, BarcodeFormat, DecodeHintType } = zxing;
-  const hints = new Map();
-  hints.set(DecodeHintType.POSSIBLE_FORMATS, [
-    BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.EAN_13,
-    BarcodeFormat.EAN_8, BarcodeFormat.CODE_128, BarcodeFormat.CODE_39,
-    BarcodeFormat.ITF,
-  ]);
-  hints.set(DecodeHintType.TRY_HARDER, false);
-  const reader = new BrowserMultiFormatReader(hints);
+  const { BrowserMultiFormatReader } = zxing;
+  // No hints: the jsDelivr +esm build of @zxing/browser@0.2.1 does not
+  // export DecodeHintType, so the old hints block crashed the camera on
+  // every start (TypeError reading 'POSSIBLE_FORMATS'). With no hints the
+  // reader decodes all formats by default — exactly what a grocery
+  // scanner wants.
+  const reader = new BrowserMultiFormatReader();
   // Fast decode: short pause between attempts (default is 500ms).
   try { reader.timeBetweenDecodingAttempts = 80; } catch (e) { /* older build */ }
   return reader;
 }
 
-// Plain-words reason a camera failed to start. One mapping for both the
-// persistent on-screen message and the toast, so the reason is never lost.
+// Plain-words reason a camera failed to start. Shown in the persistent
+// on-screen status line, so the reason is never lost.
 function cameraErrorMessage(err) {
   const name = err && err.name;
   if (name === 'ZxingLoadError') {
@@ -606,6 +604,8 @@ function cameraErrorDetail(err) {
 // The old toast-only path hid the reason after 2.6s, so a failed tap
 // looked like nothing happened. Write it into the status line under the
 // camera card, where it STAYS until the next successful start or tap.
+// No toast here on purpose: the 2.6s toast sat on top of this line and
+// hid the Details text Evan was asked to read.
 function showCameraError(kind, err) {
   const msg = cameraErrorMessage(err);
   console.error('[camera] start failed:', err);
@@ -619,7 +619,6 @@ function showCameraError(kind, err) {
     el.appendChild(detail);
     el.classList.add('camera-status-error');
   }
-  toast(msg);
 }
 
 async function startCamera(kind) {
