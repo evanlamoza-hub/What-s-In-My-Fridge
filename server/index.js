@@ -51,6 +51,18 @@ app.get('/.well-known/assetlinks.json', (req, res) => {
 
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 
+// What the client sees for a user: identity + plan. Username and avatar
+// are NULL for accounts created before profile settings existed.
+async function userJson(db, user) {
+  return {
+    id: user.id,
+    email: user.email,
+    username: user.username || null,
+    avatarDataUrl: user.avatar_data_url || null,
+    ...(await planInfo(db, user)),
+  };
+}
+
 // ---------- auth ----------
 app.post('/api/auth/signup', async (req, res) => {
   const { email, password } = req.body || {};
@@ -75,8 +87,8 @@ app.post('/api/auth/signup', async (req, res) => {
   const userId = Number(r.lastInsertRowid);
   const token = await createSession(userId);
   res.cookie(COOKIE_NAME, token, sessionCookieOptions());
-  const user = { id: userId, email: emailNorm, plan, trial_ends_at: trialEnds, premium_until: null };
-  res.status(201).json({ user: { id: userId, email: emailNorm, ...(await planInfo(db, user)) } });
+  const created = await db.execute({ sql: 'SELECT * FROM users WHERE id = ?', args: [userId] });
+  res.status(201).json({ user: await userJson(db, created.rows[0]) });
 });
 
 app.post('/api/auth/signin', async (req, res) => {
@@ -92,7 +104,7 @@ app.post('/api/auth/signin', async (req, res) => {
   }
   const token = await createSession(user.id);
   res.cookie(COOKIE_NAME, token, sessionCookieOptions());
-  res.json({ user: { id: user.id, email: user.email, ...(await planInfo(db, user)) } });
+  res.json({ user: await userJson(db, user) });
 });
 
 app.post('/api/auth/signout', async (req, res) => {
@@ -103,7 +115,63 @@ app.post('/api/auth/signout', async (req, res) => {
 
 app.get('/api/me', async (req, res) => {
   if (!req.user) return res.json({ user: null });
-  res.json({ user: { id: req.user.id, email: req.user.email, ...(await planInfo(db, req.user)) } });
+  res.json({ user: await userJson(db, req.user) });
+});
+
+// ---------- profile settings (free for everyone) ----------
+// Change the display name and/or profile picture. The picture arrives as
+// a data URL the client already resized to a small square JPEG — never a
+// raw multi-MB upload. Send username: '' or avatarDataUrl: null to clear.
+app.post('/api/profile', requireAuth, async (req, res) => {
+  const { username, avatarDataUrl } = req.body || {};
+  const updates = [];
+  const args = [];
+  if (username !== undefined) {
+    const name = String(username || '').trim();
+    if (name.length > 50) return res.status(400).json({ error: 'Username must be 50 characters or fewer' });
+    updates.push('username = ?');
+    args.push(name || null);
+  }
+  if (avatarDataUrl !== undefined) {
+    if (avatarDataUrl !== null) {
+      if (typeof avatarDataUrl !== 'string' || avatarDataUrl.length > 500000) {
+        return res.status(400).json({ error: 'Picture is too large' });
+      }
+      if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(avatarDataUrl)) {
+        return res.status(400).json({ error: 'Picture must be a JPEG, PNG or WebP image' });
+      }
+    }
+    updates.push('avatar_data_url = ?');
+    args.push(avatarDataUrl);
+  }
+  if (!updates.length) return res.status(400).json({ error: 'Nothing to update' });
+  args.push(req.user.id);
+  await db.execute({ sql: `UPDATE users SET ${updates.join(', ')} WHERE id = ?`, args });
+  const r = await db.execute({ sql: 'SELECT * FROM users WHERE id = ?', args: [req.user.id] });
+  res.json({ user: await userJson(db, r.rows[0]) });
+});
+
+// Change password: the current password must check out first. The session
+// stays valid — changing a password does not sign the user out.
+app.post('/api/auth/change-password', requireAuth, async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+  if (!currentPassword || !newPassword) {
+    return res.status(400).json({ error: 'Current and new passwords are required' });
+  }
+  if (String(newPassword).length < 8) {
+    return res.status(400).json({ error: 'New password must be at least 8 characters' });
+  }
+  const r = await db.execute({
+    sql: 'SELECT password_hash FROM users WHERE id = ?',
+    args: [req.user.id],
+  });
+  const row = r.rows[0];
+  if (!row || !(await checkPassword(String(currentPassword), row.password_hash))) {
+    return res.status(400).json({ error: 'Current password is incorrect' });
+  }
+  const hash = await hashPassword(String(newPassword));
+  await db.execute({ sql: 'UPDATE users SET password_hash = ? WHERE id = ?', args: [hash, req.user.id] });
+  res.json({ ok: true });
 });
 
 // ---------- premium ----------
