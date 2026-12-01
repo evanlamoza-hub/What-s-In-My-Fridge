@@ -38,6 +38,16 @@ app.use(cookieParser());
 app.use(attachUser);
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
+// Digital Asset Links for the Android app (Trusted Web Activity).
+// express.static ignores dotfiles by default, so /.well-known must be
+// served explicitly. The SHA-256 fingerprint must match the release
+// keystore — see public/.well-known/assetlinks.json.
+app.get('/.well-known/assetlinks.json', (req, res) => {
+  res.type('application/json');
+  // send() ignores dotfiles by default — .well-known needs dotfiles: 'allow'.
+  res.sendFile(path.join(__dirname, '..', 'public', '.well-known', 'assetlinks.json'), { dotfiles: 'allow' });
+});
+
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 
 // ---------- auth ----------
