@@ -2,7 +2,7 @@
 // Caches the app shell (HTML/CSS/JS/icons) so the app opens fast and
 // survives a flaky connection. API calls are NEVER cached — your fridge
 // data always comes fresh from the server.
-const CACHE = 'fridge-shell-v1';
+const CACHE = 'fridge-shell-v2'; // bump on every shell change (restyle Dec 1)
 const SHELL = [
   '/',
   '/manifest.webmanifest',
