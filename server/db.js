@@ -104,6 +104,11 @@ async function init() {
   // Expiry dates (Dec 1): items scanned in before this column existed
   // simply have no expiry — the client treats a missing date as "no date".
   await ensureColumn('items', 'expires_at', 'TEXT');
+  // Profile settings (Dec 1): display name + profile picture. Existing
+  // users have NULL for both — the client falls back to the email prefix
+  // for the name and an initial for the picture.
+  await ensureColumn('users', 'username', 'TEXT');
+  await ensureColumn('users', 'avatar_data_url', 'TEXT');
 }
 
 module.exports = { db, init };
