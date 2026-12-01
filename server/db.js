@@ -72,6 +72,15 @@ CREATE INDEX IF NOT EXISTS idx_items_user_barcode ON items(user_id, barcode);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_shares_member_email ON fridge_shares(member_email);
 CREATE INDEX IF NOT EXISTS idx_shares_member_id ON fridge_shares(member_id);
+-- AI recipe cache: one row per household owner — the last AI generation
+-- for a given fridge-contents hash. A repeat request with the same items
+-- is served from here instantly instead of calling OpenAI again.
+CREATE TABLE IF NOT EXISTS ai_recipe_cache (
+  owner_id INTEGER PRIMARY KEY,
+  items_hash TEXT NOT NULL,
+  recipes_json TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `;
 
 // libsql/SQLite has no ALTER TABLE ... IF NOT EXISTS, so check the columns

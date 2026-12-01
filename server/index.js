@@ -23,7 +23,7 @@ const {
   requireAuth,
 } = require('./auth');
 const { lookupBarcode } = require('./lookup');
-const { matchRecipes, aiRecipes } = require('./recipes');
+const { matchRecipes, itemsHash, matchAllRecipes, streamAiRecipes } = require('./recipes');
 const {
   isFounderEmail,
   trialEndsAt,
@@ -390,21 +390,97 @@ app.get('/api/recipes', requireAuth, attachHousehold, async (req, res) => {
   res.json({
     aiAvailable: Boolean(process.env.OPENAI_API_KEY),
     itemCount: items.length,
+    itemsHash: itemsHash(items),
     recipes: matchRecipes(items),
   });
 });
 
-app.post('/api/recipes/ai', requireAuth, requirePremium, attachHousehold, async (req, res) => {
-  if (!process.env.OPENAI_API_KEY) {
-    return res.status(501).json({ error: 'AI recipes need an OPENAI_API_KEY — the built-in recipes work without one' });
-  }
+// Every built-in recipe, scored against what the user has, in cookbook
+// order — powers the "Latest Recipes" photo grid.
+app.get('/api/recipes/all', requireAuth, attachHousehold, async (req, res) => {
   const r = await db.execute({
     sql: 'SELECT * FROM items WHERE user_id = ?',
     args: [req.ownerId],
   });
-  const recipes = await aiRecipes(r.rows.map(rowToItem));
-  if (!recipes) return res.status(502).json({ error: 'AI recipes are unavailable right now — try the built-in recipes' });
-  res.json({ recipes });
+  const items = r.rows.map(rowToItem);
+  res.json({
+    itemCount: items.length,
+    itemsHash: itemsHash(items),
+    recipes: matchAllRecipes(items),
+  });
+});
+
+// AI recipe cache: one row per household owner. Best-effort — a cache
+// failure must never break the recipes endpoint.
+async function saveAiCache(ownerId, hash, recipes) {
+  try {
+    await db.execute({
+      sql: `INSERT INTO ai_recipe_cache (owner_id, items_hash, recipes_json, created_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(owner_id) DO UPDATE SET items_hash = excluded.items_hash,
+              recipes_json = excluded.recipes_json, created_at = excluded.created_at`,
+      args: [ownerId, hash, JSON.stringify(recipes), new Date().toISOString()],
+    });
+  } catch (err) { /* cache is best-effort */ }
+}
+const AI_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // same items => same ideas for 7 days
+
+// AI recipes: streamed (SSE) so the first suggestion arrives within
+// seconds, and cached per fridge-contents hash so a repeat request — or a
+// return after switching tabs — is instant with no re-run. If the client
+// disconnects mid-generation the server keeps going and caches the result,
+// so coming back serves it immediately.
+app.post('/api/recipes/ai', requireAuth, requirePremium, attachHousehold, async (req, res) => {
+  const wantsStream = (req.headers.accept || '').includes('text/event-stream') || req.query.stream === '1';
+  const r = await db.execute({
+    sql: 'SELECT * FROM items WHERE user_id = ?',
+    args: [req.ownerId],
+  });
+  const items = r.rows.map(rowToItem);
+  const hash = itemsHash(items);
+
+  // Same fridge contents as last time? Serve the cached ideas instantly.
+  try {
+    const cached = await db.execute({
+      sql: 'SELECT * FROM ai_recipe_cache WHERE owner_id = ?',
+      args: [req.ownerId],
+    });
+    const row = cached.rows[0];
+    if (row && row.items_hash === hash && (Date.now() - new Date(row.created_at).getTime()) < AI_CACHE_TTL_MS) {
+      const recipes = JSON.parse(row.recipes_json);
+      if (wantsStream) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+        res.write(`data: ${JSON.stringify({ cached: true, recipes })}\n\n`);
+        res.write(`data: ${JSON.stringify({ done: true, cached: true })}\n\n`);
+        return res.end();
+      }
+      return res.json({ recipes, cached: true });
+    }
+  } catch (err) { /* cache read failure — fall through to generation */ }
+
+  if (!process.env.OPENAI_API_KEY) {
+    return res.status(501).json({ error: 'AI recipes need an OPENAI_API_KEY — the built-in recipes work without one' });
+  }
+
+  if (!wantsStream) {
+    const out = await streamAiRecipes(items);
+    if (!out || !out.recipes.length) {
+      return res.status(502).json({ error: 'AI recipes are unavailable right now — try the built-in recipes' });
+    }
+    if (!out.partial) await saveAiCache(req.ownerId, hash, out.recipes);
+    return res.json({ recipes: out.recipes, cached: false, partial: out.partial });
+  }
+
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+  const send = (obj) => { try { res.write(`data: ${JSON.stringify(obj)}\n\n`); } catch (e) { /* client gone */ } };
+  const out = await streamAiRecipes(items, { onRecipe: (recipe) => send({ recipe }) });
+  if (!out || !out.recipes.length) {
+    send({ error: 'AI recipes are unavailable right now — try the built-in recipes' });
+    return res.end();
+  }
+  if (!out.partial) await saveAiCache(req.ownerId, hash, out.recipes);
+  send({ done: true, cached: false, partial: out.partial });
+  return res.end();
 });
 
 // ---------- health ----------
