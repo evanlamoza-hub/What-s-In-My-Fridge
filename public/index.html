@@ -60,7 +60,12 @@
   <!-- My Fridge -->
   <section id="fridgeScreen" class="screen" hidden>
     <h2 class="screen-title"><span id="fridgeCount">0 items</span> in your fridge</h2>
-    <p class="hint">Tap an item's count to change it</p>
+    <p class="hint">Tap an item to set its expiry date · tap its × count to change quantity</p>
+    <div id="expiryAlert" class="expiry-banner" hidden></div>
+    <div id="expiringSection" hidden>
+      <h3 class="section-head"><span class="section-bar"></span>⏰ Expiring soon</h3>
+      <div id="expiringList" class="item-list"></div>
+    </div>
     <div id="fridgeList" class="item-list"></div>
     <div id="fridgeEmpty" class="empty-state" hidden>
       <p>Your fridge is empty.</p>
@@ -72,7 +77,7 @@
   <!-- Pantry -->
   <section id="pantryScreen" class="screen" hidden>
     <h2 class="screen-title"><span id="pantryCount">0 items</span> in your pantry</h2>
-    <p class="hint">Tap an item's count to change it</p>
+    <p class="hint">Tap an item to set its expiry date · tap its × count to change quantity</p>
     <div id="pantryList" class="item-list"></div>
     <div id="pantryEmpty" class="empty-state" hidden>
       <p>Your pantry is empty.</p>
@@ -221,6 +226,26 @@
       <ul class="recipe-ings" id="modalIngs"></ul>
       <h4>How to make it</h4>
       <ol class="recipe-steps" id="modalSteps"></ol>
+    </div>
+  </div>
+</div>
+
+<!-- Item detail: change expiry date, or mark used up -->
+<div id="itemModal" class="modal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-sheet" role="dialog" aria-modal="true">
+    <button class="modal-close" data-close aria-label="Close">✕</button>
+    <div class="modal-body">
+      <h3 id="itemModalName"></h3>
+      <p class="muted" id="itemModalSub"></p>
+      <label class="field-label">Expires on
+        <input type="date" id="itemExpiryInput">
+      </label>
+      <div class="modal-actions">
+        <button class="btn-primary" id="itemExpirySave">Save expiry date</button>
+        <button class="btn-secondary" id="itemExpiryClear">No expiry date</button>
+        <button class="btn-danger" id="itemUsedUp">✓ Used up — remove</button>
+      </div>
     </div>
   </div>
 </div>
