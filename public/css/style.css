@@ -422,6 +422,10 @@ details summary { cursor: pointer; font-weight: 700; color: var(--accent-bright)
 /* A failed camera start writes its reason here and it STAYS (the old
    toast-only message vanished after 2.6s and looked like nothing happened). */
 .camera-status-error { color: var(--danger); font-weight: 700; }
+.camera-error-detail {
+  display: block; font-size: 0.85rem; font-weight: 400; color: var(--muted);
+  margin-top: 0.3rem; overflow-wrap: anywhere;
+}
 .version-badge {
   text-align: center; font-size: 0.85rem; color: var(--muted);
   margin: 0.4rem 0 0;
