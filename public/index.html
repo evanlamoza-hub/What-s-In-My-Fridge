@@ -4,7 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#0284c7">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="My Fridge">
+<meta name="description" content="Scan groceries as they go in and out of your fridge and pantry — always know what you have.">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
 <title>What's in My Fridge</title>
 <link rel="stylesheet" href="/css/style.css">
 <script type="importmap">
@@ -36,6 +44,7 @@
         <button type="submit" class="btn-primary big" id="authSubmit">Create account</button>
       </form>
       <button class="link-btn" id="authToggle">Already have an account? Sign in</button>
+      <p class="muted center" style="font-size:0.9rem"><a href="/privacy.html">Privacy policy</a></p>
     </div>
   </section>
 
@@ -175,5 +184,13 @@
 <div id="toast" class="toast" hidden></div>
 
 <script type="module" src="/js/app.js"></script>
+<script>
+  // Register the service worker so the app shell works offline.
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+  }
+</script>
 </body>
 </html>
