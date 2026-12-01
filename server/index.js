@@ -23,6 +23,7 @@ const {
   requireAuth,
 } = require('./auth');
 const { lookupBarcode } = require('./lookup');
+const { defaultExpiryDate, isValidDateString } = require('./expiry');
 const { matchRecipes, itemsHash, matchAllRecipes, streamAiRecipes } = require('./recipes');
 const {
   isFounderEmail,
@@ -226,6 +227,7 @@ function rowToItem(r) {
     imageUrl: r.image_url,
     category: r.category,
     quantity: r.quantity,
+    expiresAt: r.expires_at || null,
     addedAt: r.added_at,
   };
 }
@@ -278,10 +280,14 @@ app.post('/api/scan', requireAuth, attachHousehold, async (req, res) => {
         args: [now, row.id],
       });
     } else {
+      // New item: it gets an expiry date automatically from its shelf
+      // life — no typing. Re-scanning a product you already have just
+      // bumps the count and keeps the original expiry.
+      const expiresAt = defaultExpiryDate(product.category, product.name);
       await db.execute({
-        sql: `INSERT INTO items (user_id, list, barcode, name, brand, image_url, category, quantity, added_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-        args: [req.ownerId, targetList, code, product.name, product.brand, product.image_url, product.category, now, now],
+        sql: `INSERT INTO items (user_id, list, barcode, name, brand, image_url, category, quantity, expires_at, added_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        args: [req.ownerId, targetList, code, product.name, product.brand, product.image_url, product.category, expiresAt, now, now],
       });
     }
   } else {
@@ -331,6 +337,25 @@ app.post('/api/items/:id/quantity', requireAuth, attachHousehold, async (req, re
   res.json({ removed: false, item: rowToItem(after.rows[0]) });
 });
 
+app.post('/api/items/:id/expiry', requireAuth, attachHousehold, async (req, res) => {
+  // Change (or clear) an item's expiry date. Body: { expiresAt: 'YYYY-MM-DD' | null }.
+  const expiresAt = req.body && req.body.expiresAt;
+  if (expiresAt !== null && !isValidDateString(expiresAt)) {
+    return res.status(400).json({ error: 'expiresAt must be a YYYY-MM-DD date or null' });
+  }
+  const cur = await db.execute({
+    sql: 'SELECT * FROM items WHERE id = ? AND user_id = ?',
+    args: [req.params.id, req.ownerId],
+  });
+  if (!cur.rows.length) return res.status(404).json({ error: 'Item not found' });
+  await db.execute({
+    sql: 'UPDATE items SET expires_at = ?, updated_at = ? WHERE id = ?',
+    args: [expiresAt, new Date().toISOString(), req.params.id],
+  });
+  const after = await db.execute({ sql: 'SELECT * FROM items WHERE id = ?', args: [req.params.id] });
+  res.json({ item: rowToItem(after.rows[0]) });
+});
+
 app.delete('/api/items/:id', requireAuth, attachHousehold, async (req, res) => {
   await db.execute({
     sql: 'DELETE FROM items WHERE id = ? AND user_id = ?',
@@ -368,9 +393,9 @@ app.post('/api/demo-seed', requireAuth, attachHousehold, async (req, res) => {
   ];
   for (const ex of examples) {
     await db.execute({
-      sql: `INSERT OR IGNORE INTO items (user_id, list, barcode, name, brand, image_url, category, quantity, added_at, updated_at)
-            VALUES (?, 'fridge', ?, ?, ?, '', ?, 1, ?, ?)`,
-      args: [req.ownerId, ex.barcode, ex.name, ex.brand, ex.category, now, now],
+      sql: `INSERT OR IGNORE INTO items (user_id, list, barcode, name, brand, image_url, category, quantity, expires_at, added_at, updated_at)
+            VALUES (?, 'fridge', ?, ?, ?, '', ?, 1, ?, ?, ?)`,
+      args: [req.ownerId, ex.barcode, ex.name, ex.brand, ex.category, defaultExpiryDate(ex.category, ex.name), now, now],
     });
   }
   const r = await db.execute({
