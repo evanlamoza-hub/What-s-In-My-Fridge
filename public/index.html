@@ -31,8 +31,11 @@
 
 <header class="app-header">
   <button class="icon-btn" id="backBtn" hidden aria-label="Back">‹</button>
-  <h1>What's in My Fridge</h1>
-  <button class="icon-btn" id="menuBtn" aria-label="Account">•••</button>
+  <div class="header-titles">
+    <h1>What's in My Fridge</h1>
+    <span id="headerUser" class="header-user" hidden></span>
+  </div>
+  <button class="avatar-btn" id="profileBtn" aria-label="Profile settings">•••</button>
 </header>
 
 <main id="app">
@@ -102,6 +105,7 @@
       <div id="cameraPlaceholder" class="camera-placeholder">📷<br>Camera off</div>
       <button class="btn-primary big" id="cameraBtn">Start camera</button>
       <p class="muted center" id="cameraStatus">Point the camera at a barcode — the name is pulled automatically. No typing.</p>
+      <p class="version-badge" id="versionBadge">v7</p>
     </div>
 
     <div class="listen-card">
@@ -138,6 +142,7 @@
       <video id="storeVideo" playsinline muted></video>
       <div id="storePlaceholder" class="camera-placeholder">📷<br>Camera off</div>
       <button class="btn-primary big" id="storeCameraBtn">Start camera</button>
+      <p class="muted center" id="storeStatus">Point the camera at a barcode to check your fridge.</p>
     </div>
     <div id="storeResult" class="store-result" hidden></div>
   </section>
@@ -194,6 +199,53 @@
       </form>
       <p class="form-error" id="shareError" hidden></p>
       <div id="shareLists"></div>
+    </div>
+  </section>
+
+  <!-- Profile & settings -->
+  <section id="profileScreen" class="screen" hidden>
+    <h2 class="screen-title">Profile &amp; settings</h2>
+
+    <div class="profile-card">
+      <div class="profile-avatar-wrap">
+        <button class="profile-avatar" id="profileAvatarBtn" aria-label="Change profile picture">
+          <img id="profileAvatarImg" alt="" hidden>
+          <span id="profileAvatarInitial">?</span>
+        </button>
+        <input type="file" id="avatarInput" accept="image/*" hidden>
+        <p class="muted center">Tap your picture to change it</p>
+      </div>
+      <form id="profileForm">
+        <label class="field-label">Username
+          <input type="text" id="profileUsername" maxlength="50" autocomplete="nickname" placeholder="Your name">
+        </label>
+        <label class="field-label">Email
+          <input type="email" id="profileEmail" readonly>
+        </label>
+        <p class="form-error" id="profileError" hidden></p>
+        <button type="submit" class="btn-primary">Save profile</button>
+      </form>
+      <button class="link-btn" id="removeAvatarBtn" hidden>Remove profile picture</button>
+    </div>
+
+    <div class="profile-card">
+      <h3>Change password</h3>
+      <form id="passwordForm">
+        <label class="field-label">Current password
+          <input type="password" id="currentPassword" autocomplete="current-password" required>
+        </label>
+        <label class="field-label">New password
+          <input type="password" id="newPassword" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters">
+        </label>
+        <p class="form-error" id="passwordError" hidden></p>
+        <p class="form-ok" id="passwordOk" hidden></p>
+        <button type="submit" class="btn-secondary">Change password</button>
+      </form>
+    </div>
+
+    <div class="profile-card">
+      <button class="link-btn" data-goto="premium">⭐ See your Premium plan</button>
+      <button class="btn-danger" id="signOutBtn">Sign out</button>
     </div>
   </section>
 </main>
