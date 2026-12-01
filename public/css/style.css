@@ -140,9 +140,27 @@ button { font-family: inherit; }
   font-size: 2rem; overflow: hidden;
 }
 .item-thumb img { width: 100%; height: 100%; object-fit: cover; }
-.item-info { flex: 1; min-width: 0; }
+.item-info { flex: 1; min-width: 0; cursor: pointer; }
 .item-name { font-size: 1.2rem; font-weight: 700; line-height: 1.25; }
 .item-sub { color: var(--muted); font-size: 1rem; margin-top: 0.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- expiry dates ---------- */
+.expiry-badge {
+  display: inline-block; margin-top: 0.35rem;
+  border-radius: 999px; padding: 0.15rem 0.65rem;
+  font-size: 0.9rem; font-weight: 800;
+}
+.expiry-badge.ok { background: rgba(52, 211, 153, 0.16); color: var(--success); }
+.expiry-badge.soon { background: rgba(255, 140, 26, 0.18); color: var(--accent-bright); }
+.expiry-badge.expired { background: rgba(255, 82, 82, 0.16); color: var(--danger); }
+.expiry-banner {
+  background: rgba(255, 140, 26, 0.16); border: 1px solid var(--accent-bright);
+  color: #ffb066; font-weight: 800; font-size: 1.1rem; line-height: 1.4;
+  border-radius: var(--radius); padding: 0.9rem 1.1rem; margin-bottom: 0.9rem;
+}
+.expiry-banner.danger {
+  background: rgba(255, 82, 82, 0.14); border-color: var(--danger); color: #ff8a8a;
+}
 .qty-badge {
   min-width: 56px; min-height: 48px; padding: 0.4rem 0.7rem;
   border-radius: 999px; background: var(--surface-muted);
@@ -290,6 +308,20 @@ details summary { cursor: pointer; font-weight: 700; color: var(--accent-bright)
 .modal-body { padding: 1.1rem 1.2rem 0; }
 .modal-body h3 { font-size: 1.5rem; margin-bottom: 0.2rem; }
 .modal-body h4 { font-size: 1.1rem; margin: 1.1rem 0 0.3rem; }
+.field-label { display: block; font-weight: 700; margin: 1rem 0 0.2rem; font-size: 1.05rem; }
+.field-label input {
+  width: 100%; min-height: 56px; border: 2px solid var(--border); border-radius: 12px;
+  padding: 0.7rem 1rem; font-size: 1.15rem; margin-top: 0.3rem;
+  background: var(--surface-muted); color: var(--text);
+}
+.field-label input:focus { outline: none; border-color: var(--accent-bright); }
+.modal-actions { display: flex; flex-direction: column; gap: 0.7rem; margin-top: 1.2rem; }
+.btn-danger {
+  min-height: 56px; border-radius: 14px; border: 2px solid var(--danger);
+  background: none; color: var(--danger);
+  font-size: 1.15rem; font-weight: 700; cursor: pointer; padding: 0.8rem 1.4rem; width: 100%;
+}
+.btn-danger:active { background: rgba(255, 82, 82, 0.14); }
 
 /* ---------- premium ---------- */
 .premium-card, .share-card, .ways-card {
