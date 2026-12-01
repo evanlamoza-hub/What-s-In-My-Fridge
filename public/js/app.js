@@ -591,14 +591,32 @@ function cameraErrorMessage(err) {
   return 'Camera could not start — check your connection and try again';
 }
 
+// Raw error detail for diagnosis, shown small under the friendly message.
+// The generic message hid the real cause (an error with no known
+// DOMException name), so the next failure needs its name on screen.
+function cameraErrorDetail(err) {
+  if (!err) return 'Details: unknown error';
+  if (err instanceof Error) {
+    const name = err.name || 'Error';
+    return err.message ? `Details: ${name} — ${err.message}` : `Details: ${name}`;
+  }
+  return 'Details: ' + String(err);
+}
+
 // The old toast-only path hid the reason after 2.6s, so a failed tap
 // looked like nothing happened. Write it into the status line under the
 // camera card, where it STAYS until the next successful start or tap.
 function showCameraError(kind, err) {
   const msg = cameraErrorMessage(err);
+  console.error('[camera] start failed:', err);
   const el = kind === 'store' ? $('#storeStatus') : $('#cameraStatus');
   if (el) {
-    el.textContent = '⚠️ ' + msg;
+    el.textContent = '';
+    el.appendChild(document.createTextNode('⚠️ ' + msg));
+    const detail = document.createElement('span');
+    detail.className = 'camera-error-detail';
+    detail.textContent = cameraErrorDetail(err);
+    el.appendChild(detail);
     el.classList.add('camera-status-error');
   }
   toast(msg);
