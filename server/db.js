@@ -101,6 +101,9 @@ async function init() {
   await ensureColumn('users', 'trial_ends_at', 'TEXT');
   await ensureColumn('users', 'premium_until', 'TEXT');
   await ensureColumn('users', 'stripe_customer_id', 'TEXT');
+  // Expiry dates (Dec 1): items scanned in before this column existed
+  // simply have no expiry — the client treats a missing date as "no date".
+  await ensureColumn('items', 'expires_at', 'TEXT');
 }
 
 module.exports = { db, init };
