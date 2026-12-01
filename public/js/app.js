@@ -31,7 +31,7 @@ const api = {
   remove: (id) => api.call(`/api/items/${id}`, { method: 'DELETE' }),
   storeCheck: (barcode) => api.call(`/api/store-check/${encodeURIComponent(barcode)}`),
   recipes: () => api.call('/api/recipes'),
-  aiRecipes: () => api.call('/api/recipes/ai', { method: 'POST' }),
+  recipesAll: () => api.call('/api/recipes/all'),
   seed: () => api.call('/api/demo-seed', { method: 'POST' }),
   subscribe: () => api.call('/api/premium/subscribe', { method: 'POST' }),
   shareInvite: (email) => api.call('/api/share/invite', { method: 'POST', body: JSON.stringify({ email }) }),
@@ -84,6 +84,7 @@ const state = {
   scanMode: 'in',
   authMode: 'signup',
   listening: false,
+  itemsHash: null,
   items: { fridge: [], pantry: [] },
 };
 
@@ -120,16 +121,19 @@ function showScreen(name) {
 
 $$('#bottomNav button').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.tab)));
 $$('[data-goto]').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.goto)));
+$('#fabScan').addEventListener('click', () => showScreen('scan'));
 
 // ---------- auth ----------
 function showAuth() {
   $('#authScreen').hidden = false;
   $('#bottomNav').hidden = true;
+  $('#fabScan').hidden = true;
   $$('.screen').forEach((s) => { if (s.id !== 'authScreen') s.hidden = true; });
 }
 function showApp() {
   $('#authScreen').hidden = true;
   $('#bottomNav').hidden = false;
+  $('#fabScan').hidden = false;
   showScreen('fridge');
 }
 
@@ -489,92 +493,266 @@ document.addEventListener('visibilitychange', async () => {
   }
 });
 
-// ---------- recipes ----------
+// ---------- recipes: photo cards + detail sheet ----------
+// KitchenPal-style grid: full food photo, dark time badge top-left, white
+// bold dish name overlaid at the bottom. Tap a card to open the recipe.
+function photoCard(recipe, { showReady = false, ai = false } = {}) {
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'recipe-photo-card';
+  if (recipe.image) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.src = recipe.image;
+    img.addEventListener('error', () => {
+      img.remove();
+      const fb = document.createElement('span');
+      fb.className = 'photo-fallback';
+      fb.textContent = '🍳';
+      card.prepend(fb);
+    });
+    card.appendChild(img);
+  } else {
+    const fb = document.createElement('span');
+    fb.className = 'photo-fallback';
+    fb.textContent = '🍳';
+    card.appendChild(fb);
+  }
+  const badge = document.createElement('span');
+  badge.className = 'recipe-time-badge';
+  badge.textContent = recipe.time || '';
+  card.appendChild(badge);
+  if (ai) {
+    const tag = document.createElement('span');
+    tag.className = 'ai-tag';
+    tag.textContent = 'AI';
+    card.appendChild(tag);
+  } else if (showReady && recipe.ready) {
+    const dot = document.createElement('span');
+    dot.className = 'recipe-ready-dot';
+    dot.textContent = '✓ Ready';
+    card.appendChild(dot);
+  }
+  const name = document.createElement('span');
+  name.className = 'recipe-photo-name';
+  name.textContent = recipe.name;
+  card.appendChild(name);
+  card.addEventListener('click', () => openRecipeModal(recipe));
+  return card;
+}
+
+function openRecipeModal(recipe) {
+  const img = $('#modalImg');
+  if (recipe.image) {
+    img.src = recipe.image;
+    img.style.display = '';
+  } else {
+    img.removeAttribute('src');
+    img.style.display = 'none';
+  }
+  $('#modalTime').textContent = recipe.time || '';
+  $('#modalName').textContent = recipe.name;
+  $('#modalMeta').textContent = `${recipe.time || ''}${recipe.time ? ' · ' : ''}Serves ${recipe.serves || '?'}`;
+  const badgeEl = $('#modalBadge');
+  if (Array.isArray(recipe.ingredients) && recipe.ingredients.length && typeof recipe.ingredients[0] === 'object') {
+    const have = recipe.ingredients.filter((i) => i.have).length;
+    const total = recipe.ingredients.length;
+    badgeEl.innerHTML = recipe.ready
+      ? '<span class="badge-ready">✓ Ready to cook</span>'
+      : `<span class="badge-partial">You have ${have} of ${total} ingredients</span>`;
+  } else {
+    badgeEl.innerHTML = '';
+  }
+  const ul = $('#modalIngs');
+  ul.innerHTML = '';
+  (recipe.ingredients || []).forEach((ing) => {
+    const li = document.createElement('li');
+    if (typeof ing === 'string') {
+      li.textContent = ing;
+    } else {
+      li.className = ing.have ? 'have' : 'miss';
+      li.textContent = ing.have ? `✓ ${ing.name}` : `○ ${ing.name} — not in your fridge`;
+    }
+    ul.appendChild(li);
+  });
+  const ol = $('#modalSteps');
+  ol.innerHTML = '';
+  (recipe.steps || []).forEach((s) => {
+    const li = document.createElement('li');
+    li.textContent = s;
+    ol.appendChild(li);
+  });
+  $('#recipeModal').hidden = false;
+}
+function closeRecipeModal() { $('#recipeModal').hidden = true; }
+$$('#recipeModal [data-close]').forEach((el) => el.addEventListener('click', closeRecipeModal));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeRecipeModal(); });
+
 async function loadRecipes() {
   const listEl = $('#recipesList');
+  const allEl = $('#allRecipesList');
   const emptyEl = $('#recipesEmpty');
+  const matchedSection = $('#matchedSection');
   const aiBtn = $('#aiRecipesBtn');
   listEl.innerHTML = '';
+  allEl.innerHTML = '';
   try {
-    const { recipes, itemCount, aiAvailable } = await api.recipes();
-    aiBtn.hidden = !aiAvailable;
+    const [matched, all] = await Promise.all([api.recipes(), api.recipesAll()]);
+    aiBtn.hidden = !matched.aiAvailable;
+    state.itemsHash = matched.itemsHash || all.itemsHash || null;
+    const itemCount = matched.itemCount;
     $('#recipesSub').textContent = itemCount
       ? `Based on the ${itemCount} item${itemCount === 1 ? '' : 's'} in your fridge and pantry right now.`
       : 'Recipes made only from what\'s scanned in your fridge and pantry.';
-    emptyEl.hidden = recipes.length > 0;
-    recipes.forEach((r) => {
-      const card = document.createElement('div');
-      card.className = 'recipe-card';
-      const badge = r.ready
-        ? '<span class="badge-ready">✓ Ready to cook</span>'
-        : `<span class="badge-partial">You have ${r.ingredients.filter((i) => i.have).length} of ${r.ingredients.length} ingredients</span>`;
-      card.innerHTML = `
-        <h3></h3>
-        <div class="recipe-meta">${r.time} · Serves ${r.serves} · ${badge}</div>
-        <ul class="recipe-ings"></ul>
-        <details><summary>How to make it</summary><ol class="recipe-steps"></ol></details>`;
-      card.querySelector('h3').textContent = r.name;
-      const ul = card.querySelector('.recipe-ings');
-      r.ingredients.forEach((ing) => {
-        const li = document.createElement('li');
-        li.className = ing.have ? 'have' : 'miss';
-        li.textContent = ing.have ? `✓ ${ing.name}` : `○ ${ing.name} — not in your fridge`;
-        ul.appendChild(li);
-      });
-      const ol = card.querySelector('.recipe-steps');
-      r.steps.forEach((s) => {
-        const li = document.createElement('li');
-        li.textContent = s;
-        ol.appendChild(li);
-      });
-      listEl.appendChild(card);
-    });
+    matchedSection.hidden = matched.recipes.length === 0;
+    emptyEl.hidden = matched.recipes.length > 0;
+    matched.recipes.forEach((r) => listEl.appendChild(photoCard(r, { showReady: true })));
+    all.recipes.forEach((r) => allEl.appendChild(photoCard(r, { showReady: true })));
+    // Restore any saved AI ideas for exactly these fridge contents.
+    restoreAiIdeas(state.itemsHash);
   } catch (err) {
     toast(err.message);
   }
 }
 
-$('#aiRecipesBtn').addEventListener('click', async () => {
-  const btn = $('#aiRecipesBtn');
-  btn.textContent = 'Cooking up ideas…';
-  btn.disabled = true;
+// ---------- AI recipes: stream fast, persist everywhere ----------
+// Two layers of persistence so suggestions never vanish on tab switch:
+//  (1) localStorage, keyed by the exact fridge-contents hash — instant
+//      restore on return, even after a full reload;
+//  (2) a server-side cache (same hash) — a repeat request is served
+//      instantly with no OpenAI call, and a generation that was still
+//      running when the user left finishes server-side and is cached.
+// The in-flight stream is never aborted on tab switch: the reader loop
+// keeps appending cards while the tab is hidden, and every arrival is
+// saved to localStorage the moment it lands.
+const AI_LS_PREFIX = 'wimf-ai-recipes:';
+let aiRunning = false;
+let aiRecipesForHash = null; // { hash, recipes }
+
+function aiStorageKey(hash) { return `${AI_LS_PREFIX}${hash || 'none'}`; }
+function saveAiIdeas(hash, recipes) {
+  try { localStorage.setItem(aiStorageKey(hash), JSON.stringify({ hash, recipes, savedAt: Date.now() })); } catch (e) { /* storage blocked — server cache still covers it */ }
+}
+function readAiIdeas(hash) {
   try {
-    const { recipes } = await api.aiRecipes();
-    const listEl = $('#recipesList');
-    $('#recipesEmpty').hidden = true;
-    (recipes || []).forEach((r) => {
-      const card = document.createElement('div');
-      card.className = 'recipe-card';
-      card.innerHTML = `<h3></h3><div class="recipe-meta">AI idea · ${r.time || ''} · Serves ${r.serves || '?'}</div><ul class="recipe-ings"></ul><details open><summary>How to make it</summary><ol class="recipe-steps"></ol></details>`;
-      card.querySelector('h3').textContent = r.name;
-      const ul = card.querySelector('.recipe-ings');
-      (r.ingredients || []).forEach((name) => {
-        const li = document.createElement('li');
-        li.className = 'have';
-        li.textContent = `✓ ${name}`;
-        ul.appendChild(li);
-      });
-      const ol = card.querySelector('.recipe-steps');
-      (r.steps || []).forEach((s) => {
-        const li = document.createElement('li');
-        li.textContent = s;
-        ol.appendChild(li);
-      });
-      listEl.prepend(card);
+    const raw = localStorage.getItem(aiStorageKey(hash));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.hash !== hash || !Array.isArray(parsed.recipes)) return null;
+    return parsed.recipes;
+  } catch (e) { return null; }
+}
+
+function renderAiIdeas(recipes) {
+  const section = $('#aiRecipesSection');
+  const listEl = $('#aiRecipesList');
+  listEl.innerHTML = '';
+  if (!recipes || !recipes.length) { section.hidden = true; return; }
+  recipes.forEach((r) => listEl.appendChild(photoCard(r, { ai: true })));
+  section.hidden = false;
+}
+
+function restoreAiIdeas(hash) {
+  if (!hash) { renderAiIdeas([]); return; }
+  const saved = readAiIdeas(hash);
+  if (saved) {
+    aiRecipesForHash = { hash, recipes: saved };
+    renderAiIdeas(saved);
+  } else {
+    aiRecipesForHash = null;
+    renderAiIdeas([]);
+  }
+}
+
+async function runAiRecipes() {
+  const btn = $('#aiRecipesBtn');
+  const hash = state.itemsHash;
+  if (aiRunning) return;
+  // Already have ideas for exactly what's in the fridge? Show them — no re-run.
+  if (hash) {
+    const saved = readAiIdeas(hash);
+    if (saved && saved.length) {
+      aiRecipesForHash = { hash, recipes: saved };
+      renderAiIdeas(saved);
+      toast('Showing your saved ideas');
+      return;
+    }
+  }
+  aiRunning = true;
+  btn.disabled = true;
+  btn.textContent = '💡 Cooking up ideas…';
+  const collected = [];
+  const addRecipe = (r) => {
+    collected.push(r);
+    aiRecipesForHash = { hash, recipes: [...collected] };
+    saveAiIdeas(hash, collected); // persist the moment each idea lands
+    renderAiIdeas(collected);
+  };
+  try {
+    const res = await fetch('/api/recipes/ai', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
     });
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const err = new Error(data.error || `Request failed (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    if (contentType.includes('application/json')) {
+      // Cached or non-streaming answer: whole list at once.
+      const data = await res.json();
+      (data.recipes || []).forEach(addRecipe);
+      if (data.cached) toast('Showing your saved ideas');
+    } else if (res.body && res.body.getReader) {
+      // Streamed answer: each recipe renders the second it arrives.
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuf = '';
+      let streamDone = false;
+      while (!streamDone) {
+        const { done: readDone, value } = await reader.read();
+        if (readDone) break;
+        sseBuf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = sseBuf.indexOf('\n')) !== -1) {
+          const line = sseBuf.slice(0, nl).trim();
+          sseBuf = sseBuf.slice(nl + 1);
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload) continue;
+          let evt;
+          try { evt = JSON.parse(payload); } catch (e) { continue; }
+          if (evt.recipe) addRecipe(evt.recipe);
+          else if (Array.isArray(evt.recipes)) evt.recipes.forEach(addRecipe);
+          else if (evt.error) throw new Error(evt.error);
+          else if (evt.done) streamDone = true;
+        }
+      }
+    }
+    if (!collected.length) throw new Error('AI recipes are unavailable right now — try the built-in recipes');
     toast('AI recipes added');
   } catch (err) {
     if (err.status === 402) {
       toast('AI recipes are Premium — start your free trial');
       showScreen('premium');
+    } else if (collected.length) {
+      toast('Showing what came through — tap again for the rest');
     } else {
       toast(err.message);
     }
   } finally {
-    btn.textContent = 'Get AI recipe ideas';
+    aiRunning = false;
     btn.disabled = false;
+    btn.textContent = '💡 GET RECIPE IDEAS';
   }
-});
+}
+
+$('#aiRecipesBtn').addEventListener('click', runAiRecipes);
 
 // ---------- premium ----------
 function planStatusText() {
@@ -706,7 +884,15 @@ $('#shareForm').addEventListener('submit', async (e) => {
 });
 
 // ---------- boot ----------
+function hideSplash() {
+  const splash = $('#splash');
+  if (!splash || splash.classList.contains('hide')) return;
+  splash.classList.add('hide');
+  setTimeout(() => { splash.hidden = true; }, 500);
+}
+
 (async function boot() {
+  const startedAt = Date.now();
   try {
     const { user } = await api.me();
     if (user) {
@@ -717,5 +903,11 @@ $('#shareForm').addEventListener('submit', async (e) => {
     }
   } catch (err) {
     showAuth();
+  } finally {
+    // Keep the splash up at least ~900ms so it reads as a loading screen,
+    // then fade it out. The /api/me call above already woke the server,
+    // so the first real request after this is fast.
+    const wait = Math.max(0, 900 - (Date.now() - startedAt));
+    setTimeout(hideSplash, wait);
   }
 })();
