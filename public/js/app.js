@@ -311,6 +311,19 @@ function makeReader() {
   return reader;
 }
 
+function toastCameraError(err) {
+  const name = err && err.name;
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    toast('Camera is blocked — allow camera permission for this site and try again');
+  } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+    toast('No camera found on this device');
+  } else if (name === 'NotReadableError') {
+    toast('Camera is busy — close other apps using it and try again');
+  } else {
+    toast('Camera could not start — check your connection and try again');
+  }
+}
+
 async function startCamera(kind) {
   unlockAudio();
   await loadZxing();
@@ -320,19 +333,25 @@ async function startCamera(kind) {
   const btn = isStore ? $('#storeCameraBtn') : $('#cameraBtn');
   const statusEl = isStore ? null : $('#cameraStatus');
   const reader = makeReader();
-  const controls = await reader.decodeFromConstraints(
-    { video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } },
-    video,
-    (result, err) => {
-      if (!result) return;
-      const code = result.getText();
-      const now = Date.now();
-      if (lastCodeAt[code] && now - lastCodeAt[code] < 2000) return; // ignore rapid re-reads
-      lastCodeAt[code] = now;
-      if (isStore) handleStoreScan(code);
-      else handleCameraScan(code);
-    },
-  );
+  let controls;
+  try {
+    controls = await reader.decodeFromConstraints(
+      { video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } },
+      video,
+      (result, err) => {
+        if (!result) return;
+        const code = result.getText();
+        const now = Date.now();
+        if (lastCodeAt[code] && now - lastCodeAt[code] < 2000) return; // ignore rapid re-reads
+        lastCodeAt[code] = now;
+        if (isStore) handleStoreScan(code);
+        else handleCameraScan(code);
+      },
+    );
+  } catch (err) {
+    toastCameraError(err);
+    throw err;
+  }
   if (isStore) storeControls = controls; else scanControls = controls;
   video.classList.add('live');
   placeholder.hidden = true;
