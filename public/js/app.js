@@ -25,6 +25,8 @@ const api = {
   signup: (email, password) => api.call('/api/auth/signup', { method: 'POST', body: JSON.stringify({ email, password }) }),
   signin: (email, password) => api.call('/api/auth/signin', { method: 'POST', body: JSON.stringify({ email, password }) }),
   signout: () => api.call('/api/auth/signout', { method: 'POST' }),
+  updateProfile: (patch) => api.call('/api/profile', { method: 'POST', body: JSON.stringify(patch) }),
+  changePassword: (currentPassword, newPassword) => api.call('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) }),
   items: (list) => api.call(`/api/items?list=${list}`),
   scan: (barcode, list, mode) => api.call('/api/scan', { method: 'POST', body: JSON.stringify({ barcode, list, mode }) }),
   setQty: (id, quantity) => api.call(`/api/items/${id}/quantity`, { method: 'POST', body: JSON.stringify({ quantity }) }),
@@ -129,10 +131,11 @@ function expiryInfo(item) {
 // ---------- screens / tabs ----------
 function showScreen(name) {
   $$('.screen').forEach((s) => { s.hidden = true; });
-  const map = { fridge: 'fridgeScreen', pantry: 'pantryScreen', scan: 'scanScreen', store: 'storeScreen', recipes: 'recipesScreen', premium: 'premiumScreen' };
+  const map = { fridge: 'fridgeScreen', pantry: 'pantryScreen', scan: 'scanScreen', store: 'storeScreen', recipes: 'recipesScreen', premium: 'premiumScreen', profile: 'profileScreen' };
   const el = document.getElementById(map[name] || 'fridgeScreen');
   if (el) el.hidden = false;
   $$('#bottomNav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  $('#backBtn').hidden = name !== 'profile';
   state.tab = name;
   if (name !== 'scan') stopCamera('scan');
   if (name !== 'store') stopCamera('store');
@@ -140,6 +143,7 @@ function showScreen(name) {
   if (name === 'pantry') loadList('pantry');
   if (name === 'recipes') loadRecipes();
   if (name === 'premium') loadPremium();
+  if (name === 'profile') renderProfileScreen();
 }
 
 $$('#bottomNav button').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.tab)));
@@ -178,6 +182,7 @@ $('#authForm').addEventListener('submit', async (e) => {
     const fn = state.authMode === 'signup' ? api.signup : api.signin;
     const { user } = await fn(email, password);
     state.user = user;
+    renderHeaderProfile();
     toast(state.authMode === 'signup' ? 'Account created — welcome!' : 'Signed in');
     showApp();
   } catch (err) {
@@ -186,14 +191,160 @@ $('#authForm').addEventListener('submit', async (e) => {
   }
 });
 
-$('#menuBtn').addEventListener('click', async () => {
-  if (!state.user) return;
-  if (confirm(`Signed in as ${state.user.email}.\n\nSign out?`)) {
-    await api.signout().catch(() => {});
-    state.user = null;
-    stopListening();
-    showAuth();
+// ---------- profile & settings ----------
+// Display name: the username when set, otherwise the part of the email
+// before the @ (accounts created before usernames existed have none).
+function displayName(user) {
+  if (!user) return '';
+  return (user.username && user.username.trim()) || String(user.email || '').split('@')[0] || 'You';
+}
+
+// Header: avatar button (photo, or initial in an orange circle) + the
+// display name under the title. Signed out, it goes back to "•••".
+function renderHeaderProfile() {
+  const u = state.user;
+  const btn = $('#profileBtn');
+  const headerUser = $('#headerUser');
+  if (!u) {
+    btn.textContent = '•••';
+    headerUser.hidden = true;
+    return;
   }
+  const name = displayName(u);
+  if (u.avatarDataUrl) {
+    btn.innerHTML = '';
+    const img = document.createElement('img');
+    img.src = u.avatarDataUrl;
+    img.alt = '';
+    btn.appendChild(img);
+  } else {
+    btn.textContent = (name.trim().charAt(0) || '?').toUpperCase();
+  }
+  headerUser.textContent = `Hi, ${name}`;
+  headerUser.hidden = false;
+}
+
+function renderProfileScreen() {
+  const u = state.user || {};
+  const name = displayName(u);
+  const img = $('#profileAvatarImg');
+  const initEl = $('#profileAvatarInitial');
+  if (u.avatarDataUrl) {
+    img.src = u.avatarDataUrl;
+    img.hidden = false;
+    initEl.hidden = true;
+    $('#removeAvatarBtn').hidden = false;
+  } else {
+    img.hidden = true;
+    img.removeAttribute('src');
+    initEl.hidden = false;
+    initEl.textContent = (name.trim().charAt(0) || '?').toUpperCase();
+    $('#removeAvatarBtn').hidden = true;
+  }
+  $('#profileUsername').value = u.username || '';
+  $('#profileEmail').value = u.email || '';
+  $('#profileError').hidden = true;
+  $('#passwordError').hidden = true;
+  $('#passwordOk').hidden = true;
+}
+
+$('#profileBtn').addEventListener('click', () => {
+  if (!state.user) return;
+  showScreen('profile');
+});
+$('#backBtn').addEventListener('click', () => showScreen('fridge'));
+
+$('#profileForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errEl = $('#profileError');
+  errEl.hidden = true;
+  try {
+    const { user } = await api.updateProfile({ username: $('#profileUsername').value.trim() });
+    state.user = user;
+    renderHeaderProfile();
+    renderProfileScreen();
+    toast('Profile saved');
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.hidden = false;
+  }
+});
+
+$('#passwordForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errEl = $('#passwordError');
+  const okEl = $('#passwordOk');
+  errEl.hidden = true;
+  okEl.hidden = true;
+  try {
+    await api.changePassword($('#currentPassword').value, $('#newPassword').value);
+    $('#currentPassword').value = '';
+    $('#newPassword').value = '';
+    okEl.textContent = 'Password changed — you stay signed in';
+    okEl.hidden = false;
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.hidden = false;
+  }
+});
+
+$('#signOutBtn').addEventListener('click', async () => {
+  await api.signout().catch(() => {});
+  state.user = null;
+  stopListening();
+  renderHeaderProfile();
+  showAuth();
+});
+
+// Profile picture: resized client-side to a 256px square JPEG before
+// upload, so the stored value stays small (~10–40KB) and free.
+function resizeAvatar(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const size = 256;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      const scale = Math.max(size / img.naturalWidth, size / img.naturalHeight);
+      const w = img.naturalWidth * scale;
+      const h = img.naturalHeight * scale;
+      ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+      resolve(canvas.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that image')); };
+    img.src = url;
+  });
+}
+
+$('#profileAvatarBtn').addEventListener('click', () => $('#avatarInput').click());
+$('#avatarInput').addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = ''; // allow picking the same file again
+  if (!file) return;
+  if (!file.type.startsWith('image/')) { toast('Pick an image file'); return; }
+  if (file.size > 5 * 1024 * 1024) { toast('That picture is over 5MB — pick a smaller one'); return; }
+  try {
+    const dataUrl = await resizeAvatar(file);
+    const { user } = await api.updateProfile({ avatarDataUrl: dataUrl });
+    state.user = user;
+    renderHeaderProfile();
+    renderProfileScreen();
+    toast('Profile picture updated');
+  } catch (err) { toast(err.message); }
+});
+
+$('#removeAvatarBtn').addEventListener('click', async () => {
+  try {
+    const { user } = await api.updateProfile({ avatarDataUrl: null });
+    state.user = user;
+    renderHeaderProfile();
+    renderProfileScreen();
+    toast('Profile picture removed');
+  } catch (err) { toast(err.message); }
 });
 
 // ---------- item lists ----------
@@ -398,8 +549,11 @@ async function loadZxing() {
     zxing = await import('@zxing/browser');
     return zxing;
   } catch (err) {
-    toast('Scanner library needs internet to load — check connection and retry');
-    throw err;
+    // Give the failure a name so the catch in startCamera can show the
+    // right plain-words message persistently (not just a 2.6s toast).
+    const e = new Error('zxing-load-failed');
+    e.name = 'ZxingLoadError';
+    throw e;
   }
 }
 
@@ -418,31 +572,57 @@ function makeReader() {
   return reader;
 }
 
-function toastCameraError(err) {
+// Plain-words reason a camera failed to start. One mapping for both the
+// persistent on-screen message and the toast, so the reason is never lost.
+function cameraErrorMessage(err) {
   const name = err && err.name;
-  if (name === 'NotAllowedError' || name === 'SecurityError') {
-    toast('Camera is blocked — allow camera permission for this site and try again');
-  } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-    toast('No camera found on this device');
-  } else if (name === 'NotReadableError') {
-    toast('Camera is busy — close other apps using it and try again');
-  } else {
-    toast('Camera could not start — check your connection and try again');
+  if (name === 'ZxingLoadError') {
+    return 'Scanner library needs internet to load — check connection and retry';
   }
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'Camera is blocked — allow camera permission for this site and try again';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+    return 'No camera found on this device';
+  }
+  if (name === 'NotReadableError') {
+    return 'Camera is busy — close other apps using it and try again';
+  }
+  return 'Camera could not start — check your connection and try again';
+}
+
+// The old toast-only path hid the reason after 2.6s, so a failed tap
+// looked like nothing happened. Write it into the status line under the
+// camera card, where it STAYS until the next successful start or tap.
+function showCameraError(kind, err) {
+  const msg = cameraErrorMessage(err);
+  const el = kind === 'store' ? $('#storeStatus') : $('#cameraStatus');
+  if (el) {
+    el.textContent = '⚠️ ' + msg;
+    el.classList.add('camera-status-error');
+  }
+  toast(msg);
 }
 
 async function startCamera(kind) {
   unlockAudio();
-  await loadZxing();
   const isStore = kind === 'store';
   const video = isStore ? $('#storeVideo') : $('#cameraVideo');
   const placeholder = isStore ? $('#storePlaceholder') : $('#cameraPlaceholder');
   const btn = isStore ? $('#storeCameraBtn') : $('#cameraBtn');
-  const statusEl = isStore ? null : $('#cameraStatus');
-  const reader = makeReader();
-  let controls;
+  const statusEl = isStore ? $('#storeStatus') : $('#cameraStatus');
+  // Instant feedback: the tap did something, even before the camera answers.
+  if (statusEl) {
+    statusEl.textContent = 'Starting camera…';
+    statusEl.classList.remove('camera-status-error');
+  }
+  // Everything that can fail (library load, reader setup, camera open)
+  // lives inside this one try — any failure lands in showCameraError as
+  // a persistent on-screen message, never a silent swallow.
   try {
-    controls = await reader.decodeFromConstraints(
+    await loadZxing();
+    const reader = makeReader();
+    const controls = await reader.decodeFromConstraints(
       { video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } },
       video,
       (result, err) => {
@@ -455,15 +635,15 @@ async function startCamera(kind) {
         else handleCameraScan(code);
       },
     );
+    if (isStore) storeControls = controls; else scanControls = controls;
+    video.classList.add('live');
+    placeholder.hidden = true;
+    btn.textContent = 'Stop camera';
+    if (statusEl) statusEl.textContent = 'Scanning… point at a barcode';
   } catch (err) {
-    toastCameraError(err);
+    showCameraError(kind, err);
     throw err;
   }
-  if (isStore) storeControls = controls; else scanControls = controls;
-  video.classList.add('live');
-  placeholder.hidden = true;
-  btn.textContent = 'Stop camera';
-  if (statusEl) statusEl.textContent = 'Scanning… point at a barcode';
 }
 
 function stopCamera(kind) {
@@ -477,17 +657,22 @@ function stopCamera(kind) {
   video.classList.remove('live');
   placeholder.hidden = false;
   btn.textContent = 'Start camera';
-  const statusEl = isStore ? null : $('#cameraStatus');
-  if (statusEl) statusEl.textContent = 'Point the camera at a barcode — the name is pulled automatically. No typing.';
+  const statusEl = isStore ? $('#storeStatus') : $('#cameraStatus');
+  if (statusEl) {
+    statusEl.classList.remove('camera-status-error');
+    statusEl.textContent = isStore
+      ? 'Point the camera at a barcode to check your fridge.'
+      : 'Point the camera at a barcode — the name is pulled automatically. No typing.';
+  }
 }
 
 $('#cameraBtn').addEventListener('click', async () => {
   if (scanControls) { stopCamera('scan'); return; }
-  try { await startCamera('scan'); } catch (err) { /* toast already shown */ }
+  try { await startCamera('scan'); } catch (err) { /* persistent error already shown on screen */ }
 });
 $('#storeCameraBtn').addEventListener('click', async () => {
   if (storeControls) { stopCamera('store'); return; }
-  try { await startCamera('store'); } catch (err) { /* toast already shown */ }
+  try { await startCamera('store'); } catch (err) { /* persistent error already shown on screen */ }
 });
 
 async function handleCameraScan(code) {
@@ -1023,6 +1208,7 @@ function hideSplash() {
     const { user } = await api.me();
     if (user) {
       state.user = user;
+      renderHeaderProfile();
       showApp();
     } else {
       showAuth();
