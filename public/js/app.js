@@ -28,6 +28,7 @@ const api = {
   items: (list) => api.call(`/api/items?list=${list}`),
   scan: (barcode, list, mode) => api.call('/api/scan', { method: 'POST', body: JSON.stringify({ barcode, list, mode }) }),
   setQty: (id, quantity) => api.call(`/api/items/${id}/quantity`, { method: 'POST', body: JSON.stringify({ quantity }) }),
+  setExpiry: (id, expiresAt) => api.call(`/api/items/${id}/expiry`, { method: 'POST', body: JSON.stringify({ expiresAt }) }),
   remove: (id) => api.call(`/api/items/${id}`, { method: 'DELETE' }),
   storeCheck: (barcode) => api.call(`/api/store-check/${encodeURIComponent(barcode)}`),
   recipes: () => api.call('/api/recipes'),
@@ -101,6 +102,28 @@ function addedLabel(iso) {
   const y = new Date(today); y.setDate(y.getDate() - 1);
   if (sameDay(d, y)) return 'Added yesterday';
   return 'Added ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+// ---------- expiry dates ----------
+// 'YYYY-MM-DD' parsed as a LOCAL day (new Date('2026-12-05') would be UTC
+// midnight — the previous evening in US timezones — so split it by hand).
+function parseLocalDate(iso) {
+  const [y, m, d] = String(iso || '').split('-').map(Number);
+  return new Date(y || 1970, (m || 1) - 1, d || 1);
+}
+function daysUntilExpiry(item) {
+  if (!item || !item.expiresAt) return null; // scanned in before expiry existed
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  return Math.round((parseLocalDate(item.expiresAt) - today) / 86400000);
+}
+function expiryInfo(item) {
+  const days = daysUntilExpiry(item);
+  if (days === null) return null;
+  if (days < 0) return { level: 'expired', text: 'Expired' };
+  if (days === 0) return { level: 'expired', text: 'Expires today' };
+  if (days === 1) return { level: 'soon', text: '1 day left' };
+  if (days <= 3) return { level: 'soon', text: `${days} days left` };
+  return { level: 'ok', text: `${days} days left` };
 }
 
 // ---------- screens / tabs ----------
@@ -191,6 +214,20 @@ function itemRow(item, list) {
   row.querySelector('.item-name').textContent = item.name;
   row.querySelector('.item-sub').textContent = `${item.brand ? item.brand + ' · ' : ''}${addedLabel(item.addedAt)}`;
 
+  // Expiry badge under the name: green while fresh, orange at 3 days or
+  // less, red when expired or expiring today. No badge when the item has
+  // no expiry date (scanned in before this feature existed).
+  const info = row.querySelector('.item-info');
+  const exp = expiryInfo(item);
+  if (exp) {
+    const badge = document.createElement('span');
+    badge.className = `expiry-badge ${exp.level}`;
+    badge.textContent = exp.text;
+    info.appendChild(badge);
+  }
+  // Tap the item itself to change its expiry date or mark it used up.
+  info.addEventListener('click', () => openItemModal(item, list));
+
   const qtyBtn = row.querySelector('.qty-badge');
   qtyBtn.addEventListener('click', () => openQtyEditor(row, item, list));
 
@@ -245,8 +282,37 @@ async function loadList(list) {
     countEl.textContent = `${total} item${total === 1 ? '' : 's'}`;
     listEl.innerHTML = '';
     emptyEl.hidden = items.length > 0;
+    // Expiring soon: fridge tab only. Items expiring within 3 days (or
+    // already expired) go in their own section up top, most urgent first,
+    // with a banner counting them — and stay out of the main list below
+    // so nothing shows twice.
+    let rest = items;
+    if (list === 'fridge') {
+      const soon = items
+        .filter((it) => { const d = daysUntilExpiry(it); return d !== null && d <= 3; })
+        .sort((a, b) => daysUntilExpiry(a) - daysUntilExpiry(b));
+      const alertEl = $('#expiryAlert');
+      const sectionEl = $('#expiringSection');
+      const soonEl = $('#expiringList');
+      if (soon.length) {
+        const expired = soon.filter((it) => daysUntilExpiry(it) <= 0).length;
+        alertEl.textContent = expired > 0
+          ? `⚠️ ${expired} item${expired === 1 ? '' : 's'} expired — ${soon.length - expired} more expiring soon`
+          : `⏰ ${soon.length} item${soon.length === 1 ? '' : 's'} expiring soon`;
+        alertEl.classList.toggle('danger', expired > 0);
+        alertEl.hidden = false;
+        sectionEl.hidden = false;
+        soonEl.innerHTML = '';
+        soon.forEach((it) => soonEl.appendChild(itemRow(it, list)));
+      } else {
+        alertEl.hidden = true;
+        sectionEl.hidden = true;
+        soonEl.innerHTML = '';
+      }
+      rest = items.filter((it) => !soon.includes(it));
+    }
     const byCat = {};
-    items.forEach((it) => { (byCat[it.category] ||= []).push(it); });
+    rest.forEach((it) => { (byCat[it.category] ||= []).push(it); });
     Object.keys(byCat).sort().forEach((cat) => {
       const label = document.createElement('div');
       label.className = 'category-label';
@@ -258,6 +324,47 @@ async function loadList(list) {
     toast(err.message);
   }
 }
+
+// ---------- item modal: change expiry date, or mark used up ----------
+let modalItem = null;
+let modalList = 'fridge';
+function openItemModal(item, list) {
+  modalItem = item;
+  modalList = list;
+  $('#itemModalName').textContent = item.name;
+  const exp = expiryInfo(item);
+  $('#itemModalSub').textContent = `${item.brand ? item.brand + ' · ' : ''}${exp ? exp.text : 'No expiry date'} · ×${item.quantity}`;
+  $('#itemExpiryInput').value = item.expiresAt || '';
+  $('#itemModal').hidden = false;
+}
+function closeItemModal() { $('#itemModal').hidden = true; modalItem = null; }
+
+$('#itemExpirySave').addEventListener('click', async () => {
+  if (!modalItem) return;
+  const value = $('#itemExpiryInput').value || null; // empty date = no expiry
+  const res = await api.setExpiry(modalItem.id, value).catch((err) => { toast(err.message); return null; });
+  if (!res) return;
+  toast(value ? `Expires ${new Date(value + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : 'Expiry date removed');
+  closeItemModal();
+  loadList(modalList);
+});
+$('#itemExpiryClear').addEventListener('click', async () => {
+  if (!modalItem) return;
+  const res = await api.setExpiry(modalItem.id, null).catch((err) => { toast(err.message); return null; });
+  if (!res) return;
+  toast('Expiry date removed');
+  closeItemModal();
+  loadList(modalList);
+});
+$('#itemUsedUp').addEventListener('click', async () => {
+  if (!modalItem) return;
+  const name = modalItem.name;
+  await api.remove(modalItem.id).catch(() => {});
+  toast(`${name} used up`);
+  closeItemModal();
+  loadList(modalList);
+});
+$$('#itemModal [data-close]').forEach((el) => el.addEventListener('click', closeItemModal));
 
 $('#seedBtn').addEventListener('click', async () => {
   await api.seed().catch((err) => toast(err.message));
@@ -606,7 +713,7 @@ function openRecipeModal(recipe) {
 }
 function closeRecipeModal() { $('#recipeModal').hidden = true; }
 $$('#recipeModal [data-close]').forEach((el) => el.addEventListener('click', closeRecipeModal));
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeRecipeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeRecipeModal(); closeItemModal(); } });
 
 async function loadRecipes() {
   const listEl = $('#recipesList');
